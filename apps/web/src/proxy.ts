@@ -2,7 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { updateSession } from "@/lib/supabase/proxy";
 
 /** Pages that need a signed-in user. Pages re-check on the server; this only saves a round trip. */
-const PROTECTED = ["/dashboard", "/onboarding"];
+const PROTECTED = ["/dashboard", "/onboarding", "/destinations", "/rules", "/splits", "/admin"];
+/** Open pages inside a protected prefix. */
+const PUBLIC = ["/admin/sign-in"];
 /** Pages a signed-in user has no reason to see. */
 const SIGNED_OUT_ONLY = ["/sign-in", "/sign-up"];
 
@@ -31,8 +33,8 @@ export async function proxy(request: NextRequest) {
   const { response, userId } = session;
   const path = request.nextUrl.pathname;
 
-  if (!userId && matches(path, PROTECTED)) {
-    const url = new URL("/sign-in", request.url);
+  if (!userId && matches(path, PROTECTED) && !matches(path, PUBLIC)) {
+    const url = new URL(path.startsWith("/admin") ? "/admin/sign-in" : "/sign-in", request.url);
     url.searchParams.set("next", path + request.nextUrl.search);
     return redirectKeepingSession(response, url);
   }
@@ -43,6 +45,7 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Everything except static files, images and the health check.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/health|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)"],
+  // Everything except static files, images, the health check, and the
+  // provider webhooks and cron sweep (signed or secret-checked, no session).
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/health|api/v1/webhooks|api/v1/cron|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)"],
 };

@@ -13,6 +13,7 @@
   "dependencies": {
     "@paysplit/core": "workspace:*",
     "@paysplit/db": "workspace:*",
+    "@paysplit/providers": "workspace:*",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.0",
     "drizzle-orm": "0.45.4",

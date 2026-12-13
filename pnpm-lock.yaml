@@ -32,6 +32,9 @@ importers:
       '@paysplit/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@paysplit/providers':
+        specifier: workspace:*
+        version: link:../../packages/providers
       '@supabase/ssr':
         specifier: ^0.12.7
         version: 0.12.7(@supabase/supabase-js@2.120.0)
