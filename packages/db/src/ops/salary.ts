@@ -103,13 +103,16 @@ export type SalaryReceipt =
  */
 export async function receiveSalaryInTx(tx: Db, event: Extract<PaymentEvent, { type: "salary.received" }>): Promise<SalaryReceipt> {
   if (event.currency !== "NGN") return { outcome: "ignored", reason: `Currency ${event.currency} is not supported.` };
-  const match = event.accountNumber
-    ? eq(salaryAccounts.accountNumber, event.accountNumber)
-    : event.customerCode
-      ? eq(salaryAccounts.providerCustomerCode, event.customerCode)
-      : null;
-  if (!match) return { outcome: "ignored", reason: "The payment names no account." };
-  const [account] = await tx.select().from(salaryAccounts).where(and(eq(salaryAccounts.provider, "paystack"), match));
+  if (!event.accountNumber && !event.customerCode) return { outcome: "ignored", reason: "The payment names no account." };
+  // The receiving account number first; the Paystack customer code as a fallback.
+  const [byNumber] = event.accountNumber
+    ? await tx.select().from(salaryAccounts).where(and(eq(salaryAccounts.provider, "paystack"), eq(salaryAccounts.accountNumber, event.accountNumber)))
+    : [];
+  const [byCustomer] =
+    !byNumber && event.customerCode
+      ? await tx.select().from(salaryAccounts).where(and(eq(salaryAccounts.provider, "paystack"), eq(salaryAccounts.providerCustomerCode, event.customerCode)))
+      : [];
+  const account = byNumber ?? byCustomer;
   if (!account) return { outcome: "ignored", reason: "No PaySplit salary account matches this payment." };
 
   const [payment] = await tx

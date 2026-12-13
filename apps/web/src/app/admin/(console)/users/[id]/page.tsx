@@ -6,6 +6,7 @@ import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { SplitBreakdown } from "@/components/split-breakdown";
 import { Card, EmptyState, Money, StatusPill, formatDate } from "@/components/ui";
+import { requireAdmin } from "@/lib/admin";
 import { getDb } from "@/lib/db";
 import { DEMO_BANK } from "@/lib/providers";
 import { PayinForm } from "./payin-form";
@@ -19,6 +20,7 @@ export const metadata: Metadata = { title: "User · PaySplit Admin" };
  */
 export default async function AdminUserPage(props: PageProps<"/admin/users/[id]">) {
   const { id } = await props.params;
+  await requireAdmin(`/admin/users/${id}`);
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const db = getDb();
   const target = await getPayinTarget(db, id);

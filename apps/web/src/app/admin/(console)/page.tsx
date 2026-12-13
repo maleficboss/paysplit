@@ -2,12 +2,14 @@ import { adminOverview, listAdminPayins, listUsersForAdmin } from "@paysplit/db"
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Card, EmptyState, Money, StatusPill, formatDate, inputClass, buttonClass } from "@/components/ui";
+import { requireAdmin } from "@/lib/admin";
 import { getDb } from "@/lib/db";
 
 export const metadata: Metadata = { title: "Admin · PaySplit" };
 
 /** FR-30 overview and user list with pay-in eligibility; FR-32 run history. Interim layout. */
 export default async function AdminHome(props: PageProps<"/admin">) {
+  await requireAdmin("/admin");
   const params = await props.searchParams;
   const q = typeof params.q === "string" ? params.q.slice(0, 80) : "";
   const db = getDb();

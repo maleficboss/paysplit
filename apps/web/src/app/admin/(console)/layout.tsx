@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { adminSignOut } from "@/app/actions/admin";
 import { requireAdmin } from "@/lib/admin";
 
-/** Admin frame, separate from the customer app (FR-29). Every admin page re-checks access. */
+/** Admin frame, separate from the customer app (FR-29). Layouts can be skipped on client navigation, so every admin page also calls requireAdmin. */
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   await requireAdmin("/admin");
   return (
