@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseNaira, type Kobo } from "./money";
 import {
+  assertCanActivate,
   executionStatus,
   planSplit,
   SKIP_REASON_LABEL,
@@ -273,6 +274,39 @@ describe("planSplit: rules adding up to more than 100%", () => {
     ]);
     expect(summary).toEqual({ totalPercentBps: 11_000, totalFixedKobo: naira("100,000"), percentExceedsWhole: true });
     expect(summarizeRuleSet([rule("All", { percent: 100 }, 1)]).percentExceedsWhole).toBe(false);
+  });
+});
+
+describe("assertCanActivate: percentage rules cannot add up to more than 100%", () => {
+  const savings = rule("Savings", { percent: 60 }, 1);
+  const mother = rule("Mother", { fixed: "100,000" }, 2, { destinationType: "beneficiary" });
+
+  it("refuses a percentage rule that would take the active total over 100%", () => {
+    expect(() => assertCanActivate(rule("Rent", { percent: 50 }, 2), [savings, mother])).toThrow(/At most 40% is left/);
+  });
+
+  it("allows exactly 100%", () => {
+    expect(() => assertCanActivate(rule("Rent", { percent: 40 }, 2), [savings, mother])).not.toThrow();
+  });
+
+  it("ignores paused and draft rules, which do not run", () => {
+    const paused = rule("Old", { percent: 90 }, 3, { status: "paused" });
+    expect(() => assertCanActivate(rule("Rent", { percent: 40 }, 2), [savings, paused])).not.toThrow();
+  });
+
+  it("counts an edited rule once, not twice", () => {
+    const edited = { ...savings, allocation: { method: "percentage", basisPoints: 9_000 } } as const;
+    expect(() => assertCanActivate(edited, [savings, mother])).not.toThrow();
+  });
+
+  it("refuses resuming a paused percentage rule when the others already use the room", () => {
+    const paused = rule("Holiday", { percent: 50 }, 4, { status: "paused" });
+    expect(() => assertCanActivate({ ...paused, status: "active" }, [savings, paused])).toThrow(SplitRuleError);
+  });
+
+  it("never blocks a fixed-amount rule: the engine skips what does not fit", () => {
+    const full = rule("Everything", { percent: 100 }, 1);
+    expect(() => assertCanActivate(rule("Gym", { fixed: "20,000" }, 5), [full])).not.toThrow();
   });
 });
 

@@ -31,6 +31,8 @@ Every amount is a `bigint` of kobo, in TypeScript and in Postgres. Percentages a
 
 Rounding always goes down to the kobo, so the total can never exceed the funds available. The engine re-checks that invariant and throws rather than return a plan that over-allocates.
 
+`assertCanActivate(rule, activeRules)` refuses to activate or resume a percentage rule when the active percentage rules would add up to more than 100%, since they could never all be funded. Fixed amounts aren't checked at activation: the salary is unknown until it arrives, and the engine skips what doesn't fit.
+
 ## Ledger (`packages/core/src/ledger.ts`, `packages/db`)
 
 | Account | Type | Holds |

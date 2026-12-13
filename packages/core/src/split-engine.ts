@@ -243,6 +243,30 @@ export function summarizeRuleSet(rules: readonly SplitRule[]): RuleSetSummary {
   };
 }
 
+/**
+ * Decision (13 Dec 2026, confirmed by the project owner): a percentage rule
+ * cannot be activated or resumed if the user's active percentage rules would
+ * then add up to more than 100%, because they could never all be funded.
+ * Fixed amounts are not checked here: the salary is unknown until it arrives,
+ * and the engine skips what does not fit (FR-19).
+ *
+ * `activeRules` is the user's current rules; the candidate is counted once
+ * even if it is already in the list (an edit of an active rule).
+ */
+export function assertCanActivate(candidate: SplitRule, activeRules: readonly SplitRule[]): void {
+  assertValidRule(candidate);
+  if (candidate.allocation.method !== "percentage") return;
+  const others = activeRules.filter((rule) => rule.id !== candidate.id);
+  const { totalPercentBps } = summarizeRuleSet(others);
+  const total = BigInt(totalPercentBps + candidate.allocation.basisPoints);
+  if (total > BPS_PER_WHOLE) {
+    const availableBps = Math.max(0, Number(BPS_PER_WHOLE) - totalPercentBps);
+    throw new SplitRuleError(
+      `Your active percentage rules would add up to more than 100%. At most ${availableBps / 100}% is left for this rule.`,
+    );
+  }
+}
+
 /** Status of one allocation once its money movement is attempted. */
 export type AllocationStatus = "successful" | "pending" | "failed" | "skipped";
 /** Overall status of a split execution (FR-19). */
