@@ -11,6 +11,18 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           <Link href="/dashboard" className="text-xl font-bold text-primary-700 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:outline-none">
             PaySplit
           </Link>
+          <nav aria-label="Main" className="hidden gap-1 text-sm font-semibold sm:flex">
+            {[
+              ["/dashboard", "Dashboard"],
+              ["/destinations", "Destinations"],
+              ["/rules", "Split rules"],
+              ["/splits", "Splits"],
+            ].map(([href, label]) => (
+              <Link key={href} href={href!} className="rounded-full px-3 py-2 text-gray-800 hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:outline-none">
+                {label}
+              </Link>
+            ))}
+          </nav>
           <form action={signOut}>
             <button
               type="submit"
