@@ -4,9 +4,9 @@
 
 PaySplit routes a confirmed salary payment into savings wallets and transfers to beneficiaries, following rules the user sets. Every movement is recorded in a double-entry ledger. Built for the Talent Nation full-stack assessment.
 
-> **Status: block 1 of 4.** Money helpers, the split engine, the double-entry ledger, the database schema and Supabase sign-up, sign-in, email verification, password reset and the profile step are in. KYC, Paystack payments and the Figma screens follow.
+> **Status: block 2 of 4.** Sign-up and the profile step, Dojah KYC (BVN or NIN plus a liveness selfie) enforced on the backend, Paystack salary accounts, the signed salary webhook that records the payment and runs the split once, beneficiary transfers with idempotency keys and reconciliation, Run Now with a preview, and a minimal admin area with a test pay-in. Pages use an interim layout; the Figma screens follow in block 3.
 
-- Live app: _coming soon_
+- Live app: https://paysplit-zeta.vercel.app (admin: `/admin/sign-in`)
 - Demo video: _coming soon_
 - Tool choices: [docs/tool-choice.md](docs/tool-choice.md)
 - Architecture: [docs/architecture.md](docs/architecture.md)
@@ -60,6 +60,14 @@ Details: [docs/architecture.md](docs/architecture.md).
 2. **Authentication → URL Configuration:** Site URL is the live URL. Add `https://<your-app>.vercel.app/**` and `http://localhost:3000/**` to Redirect URLs.
 3. **Authentication → Sign In / Providers → Email:** keep "Confirm email" on. Set the minimum password length to 8 and require lowercase, uppercase, digits and symbols, to match the form.
 4. **Email delivery:** Supabase's built-in sender only delivers to members of the Supabase project's team. To let anyone sign up, set a custom SMTP sender under Authentication → Emails → SMTP Settings. To offer a code as well as a link, add `{{ .Token }}` to the "Confirm signup" template; the verify page accepts either.
+
+## Paystack and Dojah setup (test mode)
+
+1. **Vercel environment variables** (names are in `.env.example`): `PAYSTACK_SECRET_KEY`, `PAYSTACK_WEBHOOK_SECRET`, `DOJAH_APP_ID`, `DOJAH_SECRET_KEY`, `KYC_ENCRYPTION_KEY` (`openssl rand -base64 32`) and `CRON_SECRET`. Redeploy after adding them.
+2. **Paystack dashboard, test mode:** set the webhook URL to `https://<your-app>.vercel.app/api/v1/webhooks/paystack` and copy the webhook signing secret (`whsec_…`) into `PAYSTACK_WEBHOOK_SECRET`. Turn off the transfer OTP, or transfers wait for approval.
+3. **An admin:** sign up normally, then in the Supabase SQL editor run
+   `insert into admin_users (user_id) select id from auth.users where email = 'you@example.com';`
+4. **A test salary:** in `/admin`, open a verified user, enter the amount and start the pay-in. Then pay that amount from Paystack's demo bank (https://demobank.paystackintegrations.com, account 1230001644, PIN 0000) into the user's account number. Paystack sends `charge.success`, and the split appears on the page.
 
 ## Secrets
 
