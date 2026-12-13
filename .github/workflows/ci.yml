@@ -40,13 +40,14 @@ jobs:
       - name: Test
         run: pnpm test
 
-  # Applies new Drizzle migrations to Supabase after the checks pass on main.
+  # Applies new Drizzle migrations to Supabase after the checks pass on main,
+  # on every push and on a manual run (Actions → CI → Run workflow).
   # Needs the repository secret DATABASE_URL_DIRECT: the Supabase session
   # pooler URI (port 5432, IPv4). Until it is set, this job only warns.
   migrate:
     name: Migrate database
     needs: check
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
