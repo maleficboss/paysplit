@@ -39,3 +39,41 @@ jobs:
 
       - name: Test
         run: pnpm test
+
+  # Applies new Drizzle migrations to Supabase after the checks pass on main.
+  # Needs the repository secret DATABASE_URL_DIRECT: the Supabase session
+  # pooler URI (port 5432, IPv4). Until it is set, this job only warns.
+  migrate:
+    name: Migrate database
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: migrate
+      cancel-in-progress: false
+    env:
+      DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+    steps:
+      - name: Skip until configured
+        if: env.DATABASE_URL_DIRECT == ''
+        run: echo "::warning::DATABASE_URL_DIRECT is not set, so migrations were not applied."
+
+      - uses: actions/checkout@v6
+        if: env.DATABASE_URL_DIRECT != ''
+
+      - uses: pnpm/action-setup@v6
+        if: env.DATABASE_URL_DIRECT != ''
+
+      - uses: actions/setup-node@v6
+        if: env.DATABASE_URL_DIRECT != ''
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - if: env.DATABASE_URL_DIRECT != ''
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply migrations
+        if: env.DATABASE_URL_DIRECT != ''
+        run: pnpm db:migrate

@@ -2,7 +2,7 @@
   "name": "@paysplit/providers",
   "version": "0.0.0",
   "private": true,
-  "description": "Dojah, HePaid, Paystack and Resend adapters. They implement the ports in @paysplit/core.",
+  "description": "Dojah, Paystack and Resend adapters. They implement the ports in @paysplit/core.",
   "type": "module",
   "sideEffects": false,
   "exports": {

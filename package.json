@@ -13,9 +13,10 @@
     "dev": "pnpm --filter @paysplit/web dev",
     "build": "pnpm --filter @paysplit/web build",
     "lint": "eslint .",
-    "typecheck": "tsc -p scripts && pnpm -r run typecheck",
+    "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
-    "spike:hepaid": "tsx --env-file=apps/web/.env.local scripts/hepaid-spike.ts"
+    "db:generate": "pnpm --filter @paysplit/db db:generate",
+    "db:migrate": "pnpm --filter @paysplit/db db:migrate"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
