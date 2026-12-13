@@ -29,6 +29,11 @@
   --color-danger: #ff383c;
   --color-success: #34c759;
   --color-warning: #ff9538;
+  /* Not in Figma: darker shades for small text, because the Figma red and
+     green on white are 3.6:1 and 2.2:1 (WCAG AA needs 4.5:1). Fills keep the
+     Figma colours. */
+  --color-danger-700: #b3261e; /* 6.5:1 on white */
+  --color-success-700: #1b7a3a; /* 5.4:1 on white */
 
   /* Gray */
   --color-gray-50: #f5f5f5;

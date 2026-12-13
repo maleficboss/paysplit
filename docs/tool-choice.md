@@ -10,14 +10,16 @@ _Draft from day 0. Updated to what was actually used before hand-in._ Every tool
 | Styling | Tailwind CSS 4 | The Figma colours become theme tokens, and the default palette is removed so only Figma colours can be used. |
 | Core engine | `packages/core`, plain TypeScript | The ledger, split engine and ports have no framework or vendor code, so they are easy to test, and lint enforces the boundary. |
 | Money type | `bigint` kobo | Integer minor units with no way to hold a fraction, so no float errors. Fits Postgres `bigint`. |
-| Database | Supabase Postgres + Drizzle ORM | Managed Postgres with typed queries and SQL migrations. Unique constraints enforce idempotency. |
-| Sign-in | Supabase Auth | Real email and password sign-up, email verification and password reset. |
+| Database | Supabase Postgres + Drizzle ORM 0.45 + postgres.js 3 | Managed Postgres with typed queries and SQL migrations. Unique constraints and triggers enforce idempotency and the ledger rules. postgres.js 3 because Drizzle 0.45 is built against it. |
+| Database tests | PGlite | Real Postgres compiled to WebAssembly, so CI runs the actual migrations and constraint tests with no database server or secrets. |
+| Sign-in | Supabase Auth + `@supabase/ssr` | Real email and password sign-up, email verification and password reset, with the session in secure cookies that Server Actions and the proxy can read. |
+| Phone numbers | libphonenumber-js | Validates a number against the chosen country's numbering plan and stores it as E.164 (FR-03). |
 | KYC | Dojah sandbox | BVN or NIN lookup plus a selfie check, with predictable free test data. |
-| Payments | HePaid (test), Paystack (test) as fallback | Virtual accounts, transfers and signed webhooks, both behind one `PaymentProvider` port. The HePaid spike decides which holds salary accounts. |
+| Payments | Paystack test mode | Dedicated virtual accounts per user, salary pay-ins as `charge.success` webhooks, and transfers with a reference that works as an idempotency key. Behind the `PaymentProvider` port. Dr Praise's choice over HePaid. |
 | Email | Resend | Free tier and a simple API; also used as Supabase Auth's SMTP. |
-| Validation and API docs | Zod + an OpenAPI generator | One schema validates input and documents `/api/v1/openapi.json`. |
+| Validation and API docs | Zod 4 + an OpenAPI generator | One schema validates input and documents `/api/v1/openapi.json`. |
 | Tests | Vitest | Fast TypeScript unit tests for money, the ledger and the split engine. |
 | Errors | Sentry | Free error tracking, which the scope grades. |
-| Hosting | Vercel Hobby | Functions don't sleep, so webhooks get a reply within HePaid's 10-second limit. |
+| Hosting | Vercel Hobby | Functions don't sleep, so webhooks get a fast reply (Paystack retries a delivery that takes more than 30 seconds in test mode). |
 | Scheduler | Vercel Cron + GitHub Actions | Hobby cron runs once a day; a GitHub Actions job calls the sweep every 15 minutes. |
-| CI | GitHub Actions | Lint, typecheck and tests on every pull request; free for public repos. |
+| CI | GitHub Actions | Lint, typecheck and tests on every push, then applies database migrations on main; free for public repos. |
