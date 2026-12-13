@@ -1,5 +1,5 @@
-// Provider adapters live here: Dojah (VerificationProvider), Paystack test mode
-// (PaymentProvider) and Resend (email). Each implements a port from @paysplit/core,
-// so the engine, ledger and scheduler never import a provider SDK.
-// Built in block 2 (FR-04 to FR-07, FR-18, FR-28).
-export {};
+// Provider adapters. Each implements a port from @paysplit/core, so the engine,
+// ledger and money operations never import a provider SDK or call a vendor URL.
+export { createDojahProvider, type DojahConfig } from "./dojah";
+export { createPaystackProvider, normalizePaystackEvent, verifyPaystackSignature, type PaystackConfig } from "./paystack";
+export { createSecretBox } from "./secret-box";
