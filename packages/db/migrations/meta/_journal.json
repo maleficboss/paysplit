@@ -15,6 +15,20 @@
       "when": 1797190984205,
       "tag": "0001_ledger_guards",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797197167109,
+      "tag": "0002_kyc_admin_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797197168258,
+      "tag": "0003_audit_guards",
+      "breakpoints": true
     }
   ]
 }

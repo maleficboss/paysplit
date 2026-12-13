@@ -22,10 +22,11 @@
  * Shaped for Paystack test mode: a dedicated virtual account per user, salary
  * arriving as a `charge.success` webhook, and transfers to saved recipients.
  */
-import type { AccountPurpose, AccountType, Direction, JournalKind } from "@paysplit/core";
+import type { AccountPurpose, AccountType, Direction, JournalKind, KycIdType } from "@paysplit/core";
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  boolean,
   char,
   check,
   foreignKey,
@@ -116,6 +117,11 @@ export const journalKind = pgEnum("journal_kind", [
   "wallet_to_salary",
 ] as const satisfies readonly JournalKind[]);
 export const postingDirection = pgEnum("posting_direction", ["debit", "credit"] as const satisfies readonly Direction[]);
+export const kycProvider = pgEnum("kyc_provider", ["dojah"]);
+export const kycIdType = pgEnum("kyc_id_type", ["bvn", "nin"] as const satisfies readonly KycIdType[]);
+export const kycCheckStatus = pgEnum("kyc_check_status", ["not_started", "passed", "failed"]);
+export const adminPayinStatus = pgEnum("admin_payin_status", ["awaiting_payment", "received", "cancelled"]);
+export const auditActor = pgEnum("audit_actor", ["user", "admin", "system", "provider"]);
 
 // ── Users (FR-01 to FR-03, FR-05) ──
 
@@ -150,6 +156,57 @@ export const profiles = pgTable(
     check("profiles_salary_day", sql`${t.expectedSalaryDay} BETWEEN 1 AND 31`),
   ],
 ).enableRLS();
+
+// ── Identity verification (FR-04, FR-05) ──
+
+/**
+ * One row per user, updated as the checks run. The identity number is stored
+ * sealed (AES-256-GCM, key in KYC_ENCRYPTION_KEY) because the liveness step
+ * needs it again; only the last four digits are ever shown. The overall status
+ * lives on profiles.kyc_status, which every money action checks.
+ */
+export const kycVerifications = pgTable(
+  "kyc_verifications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "restrict" }),
+    provider: kycProvider("provider").notNull(),
+    idType: kycIdType("id_type").notNull(),
+    idLast4: char("id_last4", { length: 4 }).notNull(),
+    idSealed: text("id_sealed").notNull(),
+    identityStatus: kycCheckStatus("identity_status").notNull().default("not_started"),
+    identityReference: text("identity_reference"),
+    identityCheckedAt: timestamp("identity_checked_at", { withTimezone: true }),
+    livenessStatus: kycCheckStatus("liveness_status").notNull().default("not_started"),
+    livenessAttempts: smallint("liveness_attempts").notNull().default(0),
+    /** Face match confidence in basis points (99.81% = 9,981). */
+    matchConfidenceBps: integer("match_confidence_bps"),
+    livenessCheckedAt: timestamp("liveness_checked_at", { withTimezone: true }),
+    /** The last check's message for the user. Never contains identity data. */
+    lastMessage: text("last_message"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("kyc_verifications_user_key").on(t.userId),
+    check("kyc_verifications_last4", sql`${t.idLast4} ~ '^[0-9]{4}$'`),
+    check("kyc_verifications_attempts", sql`${t.livenessAttempts} >= 0`),
+    check("kyc_verifications_approved_needs_checks", sql`${t.approvedAt} IS NULL OR (${t.identityStatus} = 'passed' AND ${t.livenessStatus} = 'passed')`),
+  ],
+).enableRLS();
+
+// ── Admins (FR-29) ──
+
+/** Who may use /admin. Rows are added by hand in SQL; a customer account can never add itself. */
+export const adminUsers = pgTable("admin_users", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => profiles.id, { onDelete: "restrict" }),
+  createdAt: createdAt(),
+}).enableRLS();
 
 // ── Salary collection account (FR-07): a Paystack dedicated virtual account ──
 
@@ -323,6 +380,8 @@ export const salaryPayments = pgTable(
     /** Lagos calendar month the payment landed in, YYYY-MM. */
     payCycle: char("pay_cycle", { length: 7 }).notNull(),
     status: salaryPaymentStatus("status").notNull().default("confirmed"),
+    /** False for Paystack test mode. Test pay-ins are never shown as live salary (FR-32). */
+    livemode: boolean("livemode").notNull().default(false),
     senderName: text("sender_name"),
     senderBank: text("sender_bank"),
     paidAt: timestamp("paid_at", { withTimezone: true }).notNull(),
@@ -576,4 +635,60 @@ export const ledgerPostings = pgTable(
     index("ledger_postings_account_idx").on(t.accountId),
     check("ledger_postings_amount_positive", sql`${t.amountKobo} > 0`),
   ],
+).enableRLS();
+
+// ── Admin test pay-ins (FR-32) ──
+
+/**
+ * An admin's request to pay a test salary into a user's account. Paystack has
+ * no API to credit a dedicated account, so the admin pays it from Paystack's
+ * demo bank; the resulting charge.success is linked back here, and the split
+ * runs through the same webhook path as a real salary.
+ */
+export const adminPayins = pgTable(
+  "admin_payins",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    adminUserId: uuid("admin_user_id")
+      .notNull()
+      .references(() => adminUsers.userId, { onDelete: "restrict" }),
+    userId: uuid("user_id").notNull(),
+    salaryAccountId: uuid("salary_account_id").notNull(),
+    amountKobo: kobo("amount_kobo").notNull(),
+    status: adminPayinStatus("status").notNull().default("awaiting_payment"),
+    salaryPaymentId: uuid("salary_payment_id").references(() => salaryPayments.id, { onDelete: "restrict" }),
+    createdAt: createdAt(),
+    receivedAt: timestamp("received_at", { withTimezone: true }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+  },
+  (t) => [
+    foreignKey({
+      name: "admin_payins_account_owner_fk",
+      columns: [t.salaryAccountId, t.userId],
+      foreignColumns: [salaryAccounts.id, salaryAccounts.userId],
+    }),
+    unique("admin_payins_salary_payment_key").on(t.salaryPaymentId),
+    uniqueIndex("admin_payins_one_open_per_user").on(t.userId).where(sql`${t.status} = 'awaiting_payment'`),
+    index("admin_payins_created_idx").on(t.createdAt),
+    check("admin_payins_amount_positive", sql`${t.amountKobo} > 0`),
+    check("admin_payins_received_has_payment", sql`(${t.status} = 'received') = (${t.salaryPaymentId} IS NOT NULL)`),
+  ],
+).enableRLS();
+
+// ── Audit log (FR-26, FR-29, Scope: audit of rules, disbursements, verification, logins). Append-only ──
+
+export const auditEvents = pgTable(
+  "audit_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    actorType: auditActor("actor_type").notNull(),
+    actorId: uuid("actor_id"),
+    action: varchar("action", { length: 80 }).notNull(),
+    subjectType: varchar("subject_type", { length: 40 }).notNull(),
+    subjectId: text("subject_id"),
+    /** Never holds secrets or full identity or account numbers. */
+    details: jsonb("details").notNull().default({}),
+    createdAt: createdAt(),
+  },
+  (t) => [index("audit_events_subject_idx").on(t.subjectType, t.subjectId), index("audit_events_actor_idx").on(t.actorId, t.createdAt)],
 ).enableRLS();

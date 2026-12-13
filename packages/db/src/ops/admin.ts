@@ -1,0 +1,150 @@
+/**
+ * Admin reads and the admin test pay-in (FR-29, FR-30, FR-32).
+ */
+import type { Kobo } from "@paysplit/core";
+import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
+import type { Db } from "../client";
+import { adminPayins, adminUsers, profiles, salaryAccounts, salaryPayments, splitExecutions, splitRules } from "../schema";
+import { audit, OpError } from "./common";
+
+export async function isAdmin(db: Db, userId: string): Promise<boolean> {
+  const [row] = await db.select({ userId: adminUsers.userId }).from(adminUsers).where(eq(adminUsers.userId, userId));
+  return Boolean(row);
+}
+
+/** FR-30 overview. Totals come from confirmed salary receipts only. */
+export async function adminOverview(db: Db) {
+  const [users] = await db
+    .select({
+      total: sql<number>`count(*)::int`,
+      verified: sql<number>`count(*) filter (where ${profiles.kycStatus} = 'approved')::int`,
+    })
+    .from(profiles);
+  const [salary] = await db
+    .select({
+      total: sql<string>`coalesce(sum(${salaryPayments.amountKobo}), 0)::text`,
+      test: sql<string>`coalesce(sum(${salaryPayments.amountKobo}) filter (where not ${salaryPayments.livemode}), 0)::text`,
+    })
+    .from(salaryPayments)
+    .where(eq(salaryPayments.status, "confirmed"));
+  const total = users?.total ?? 0;
+  const verified = users?.verified ?? 0;
+  return {
+    totalUsers: total,
+    verifiedUsers: verified,
+    unverifiedUsers: total - verified,
+    totalConfirmedSalaryKobo: BigInt(salary?.total ?? "0"),
+    testModeSalaryKobo: BigInt(salary?.test ?? "0"),
+  };
+}
+
+/** Users with their verification and pay-in eligibility (FR-30). */
+export async function listUsersForAdmin(db: Db, search?: string) {
+  const term = search?.trim();
+  const rows = await db
+    .select({
+      id: profiles.id,
+      email: profiles.email,
+      firstName: profiles.firstName,
+      lastName: profiles.lastName,
+      kycStatus: profiles.kycStatus,
+      createdAt: profiles.createdAt,
+      accountStatus: salaryAccounts.status,
+      accountNumber: salaryAccounts.accountNumber,
+    })
+    .from(profiles)
+    .leftJoin(salaryAccounts, eq(salaryAccounts.userId, profiles.id))
+    .where(
+      term
+        ? or(ilike(profiles.email, `%${term}%`), ilike(profiles.firstName, `%${term}%`), ilike(profiles.lastName, `%${term}%`))
+        : undefined,
+    )
+    .orderBy(desc(profiles.createdAt))
+    .limit(100);
+  return rows.map((r) => ({
+    ...r,
+    eligible: r.kycStatus === "approved" && r.accountStatus === "active",
+    ineligibleReason:
+      r.kycStatus !== "approved" ? "Identity not verified" : r.accountStatus !== "active" ? "No active salary account" : null,
+  }));
+}
+
+/** Everything the pay-in page shows before the admin pays (FR-32). */
+export async function getPayinTarget(db: Db, userId: string) {
+  const [row] = await db
+    .select({ profile: profiles, account: salaryAccounts })
+    .from(profiles)
+    .leftJoin(salaryAccounts, eq(salaryAccounts.userId, profiles.id))
+    .where(eq(profiles.id, userId));
+  if (!row) return null;
+  const rules = await db
+    .select()
+    .from(splitRules)
+    .where(and(eq(splitRules.userId, userId), eq(splitRules.status, "active"), sql`${splitRules.deletedAt} IS NULL`))
+    .orderBy(splitRules.priority, splitRules.createdAt, splitRules.id);
+  return {
+    profile: row.profile,
+    account: row.account,
+    activeRules: rules,
+    eligible: row.profile.kycStatus === "approved" && row.account?.status === "active",
+  };
+}
+
+/**
+ * Records that an admin is about to pay a test salary. Paystack cannot credit
+ * a dedicated account by API, so the admin pays it from the demo bank; the
+ * charge.success webhook then links the payment to this record.
+ */
+export async function createAdminPayin(db: Db, adminUserId: string, input: { userId: string; amountKobo: Kobo }) {
+  if (input.amountKobo <= 0n) throw new OpError("validation", "Enter an amount above ₦0.");
+  return db.transaction(async (tx) => {
+    const [target] = await tx
+      .select({ kycStatus: profiles.kycStatus, account: salaryAccounts })
+      .from(profiles)
+      .leftJoin(salaryAccounts, eq(salaryAccounts.userId, profiles.id))
+      .where(eq(profiles.id, input.userId))
+      .for("update", { of: profiles });
+    if (!target) throw new OpError("not_found", "User not found.");
+    if (target.kycStatus !== "approved" || target.account?.status !== "active") {
+      throw new OpError("validation", "Only a verified user with an active salary account can receive a test pay-in.");
+    }
+    const now = new Date();
+    await tx
+      .update(adminPayins)
+      .set({ status: "cancelled", cancelledAt: now })
+      .where(and(eq(adminPayins.userId, input.userId), eq(adminPayins.status, "awaiting_payment")));
+    const [payin] = await tx
+      .insert(adminPayins)
+      .values({ adminUserId, userId: input.userId, salaryAccountId: target.account.id, amountKobo: input.amountKobo })
+      .returning();
+    await audit(tx, { type: "admin", id: adminUserId }, "admin.payin_requested", { type: "admin_payin", id: payin!.id }, {
+      userId: input.userId,
+      amountKobo: input.amountKobo.toString(),
+    });
+    return payin!;
+  });
+}
+
+/** Admin-initiated runs for one user, newest first, with the linked payment and split (FR-32). */
+export async function listAdminPayins(db: Db, userId?: string) {
+  return db
+    .select({ payin: adminPayins, payment: salaryPayments, execution: splitExecutions, admin: { firstName: profiles.firstName, lastName: profiles.lastName } })
+    .from(adminPayins)
+    .leftJoin(salaryPayments, eq(salaryPayments.id, adminPayins.salaryPaymentId))
+    .leftJoin(splitExecutions, eq(splitExecutions.salaryPaymentId, adminPayins.salaryPaymentId))
+    .leftJoin(profiles, eq(profiles.id, adminPayins.adminUserId))
+    .where(userId ? eq(adminPayins.userId, userId) : undefined)
+    .orderBy(desc(adminPayins.createdAt))
+    .limit(50);
+}
+
+/** Every salary payment for one user, with its run, for the admin user view. */
+export async function listUserSalaryForAdmin(db: Db, userId: string) {
+  return db
+    .select({ payment: salaryPayments, execution: splitExecutions })
+    .from(salaryPayments)
+    .leftJoin(splitExecutions, eq(splitExecutions.salaryPaymentId, salaryPayments.id))
+    .where(eq(salaryPayments.userId, userId))
+    .orderBy(desc(salaryPayments.paidAt))
+    .limit(50);
+}
