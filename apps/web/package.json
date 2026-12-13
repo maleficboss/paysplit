@@ -12,9 +12,14 @@
   },
   "dependencies": {
     "@paysplit/core": "workspace:*",
+    "@paysplit/db": "workspace:*",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.0",
+    "libphonenumber-js": "^1.13.18",
     "next": "16.5.1",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.5",
