@@ -24,7 +24,7 @@ export interface DashboardData {
   activeRules: number;
   totalWalletsKobo: bigint;
   targetWallets: number;
-  nextRun: { date: string | null; fundsAvailable: boolean };
+  nextRunDate: string | null;
   months: CashFlowMonth[];
   receivedInPeriodKobo: bigint;
   periodLabel: string;
@@ -41,6 +41,7 @@ const percentOf = (part: bigint, whole: bigint) => (whole > 0n ? `${(part * 100n
  * partition ring, recent activity and wallets.
  */
 export function DashboardView({ d }: { d: DashboardData }) {
+  const runNowHref = "/splits#run-now-heading";
   return (
     <>
       <section aria-labelledby="greeting" className="hero-wash relative overflow-hidden text-white">
@@ -66,7 +67,7 @@ export function DashboardView({ d }: { d: DashboardData }) {
           <div className="flex flex-wrap items-center gap-3 lg:justify-end lg:pb-3">
             {d.canRunNow ? (
               <Link
-                href="/splits"
+                href={runNowHref}
                 className="inline-flex h-14 items-center gap-2 rounded-xl border border-white/40 bg-black/30 px-5 text-sm text-white hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none"
               >
                 Run Now <PlayIcon size={16} />
@@ -113,9 +114,9 @@ export function DashboardView({ d }: { d: DashboardData }) {
               {d.targetWallets} Target wallet{d.targetWallets === 1 ? "" : "s"}
             </span>
           </StatTile>
-          <StatTile label="Expected Next Split Run" value={d.nextRun.date ?? "On next salary"} href="/splits">
+          <StatTile label="Expected Next Split Run" value={d.nextRunDate ?? "On next salary"} href={d.canRunNow ? runNowHref : "/splits"}>
             <span>Fund Status:</span>
-            <StatusPill status={d.nextRun.fundsAvailable ? "available" : "unavailable"} />
+            <StatusPill status={d.canRunNow ? "available" : "unavailable"} />
           </StatTile>
         </div>
 

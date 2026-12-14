@@ -1,5 +1,5 @@
 import { formatNaira, SKIP_REASON_LABEL } from "@paysplit/core";
-import { getUserBalances, listAllocationActivity, listBeneficiaries, listExecutions, listRules, listSalaryPayments, listWallets, salaryAccounts } from "@paysplit/db";
+import { getUserBalances, listAllocationActivity, listBeneficiaries, listExecutions, listRules, listSalaryPayments, listWallets, previewRunNow, salaryAccounts } from "@paysplit/db";
 import { eq } from "drizzle-orm";
 import type { Metadata } from "next";
 import { ActionButton } from "@/components/action-button";
@@ -58,7 +58,7 @@ export default async function DashboardPage(props: PageProps<"/dashboard">) {
   const profileDone = Boolean(profile.profileCompletedAt);
   const kycApproved = profile.kycStatus === "approved";
   const db = getDb();
-  const [[account], balances, runs, activity, wallets, beneficiaries, rules, payments] = await Promise.all([
+  const [[account], balances, runs, activity, wallets, beneficiaries, rules, payments, preview] = await Promise.all([
     db.select().from(salaryAccounts).where(eq(salaryAccounts.userId, user.id)),
     getUserBalances(db, user.id),
     listExecutions(db, user.id, 60),
@@ -67,6 +67,8 @@ export default async function DashboardPage(props: PageProps<"/dashboard">) {
     listBeneficiaries(db, user.id),
     listRules(db, user.id),
     listSalaryPayments(db, user.id, 60),
+    // A previous split can leave a balance without a new salary to split.
+    kycApproved ? previewRunNow(db, user.id) : null,
   ]);
 
   const now = new Date();
@@ -185,7 +187,7 @@ export default async function DashboardPage(props: PageProps<"/dashboard">) {
     today,
     notices,
     notification,
-    canRunNow: kycApproved && balances.salaryKobo > 0n,
+    canRunNow: preview?.eligible ?? false,
     steps,
     salaryKobo: balances.salaryKobo,
     account: accountActive ? { number: account.accountNumber!, name: account.accountName ?? "", bank: account.bankName ?? "" } : null,
@@ -203,10 +205,7 @@ export default async function DashboardPage(props: PageProps<"/dashboard">) {
     activeRules,
     totalWalletsKobo: balances.totalWalletsKobo,
     targetWallets: wallets.filter((w) => w.targetKobo !== null).length,
-    nextRun: {
-      date: profile.expectedSalaryDay ? nextExpectedDate(profile.expectedSalaryDay, now) : null,
-      fundsAvailable: balances.salaryKobo > 0n,
-    },
+    nextRunDate: profile.expectedSalaryDay ? nextExpectedDate(profile.expectedSalaryDay, now) : null,
     months,
     receivedInPeriodKobo,
     periodLabel: `last ${MONTHS} months`,

@@ -88,7 +88,7 @@ export default async function TransactionsPage() {
     <PageBody>
       <TransactionsView rows={rows}>
       {preview.eligible ? (
-        <Panel title="Run Now" id="run-now-heading">
+        <Panel title="Run Now" id="run-now-heading" className="[&_h2]:scroll-mt-36 md:[&_h2]:scroll-mt-24">
           <div className="flex flex-col gap-4 rounded-xl border border-gray-100 bg-white p-4 sm:p-5">
             <p className="text-gray-800">
               Review this split of the salary payment of <strong>{formatNaira(preview.payment.amountKobo)}</strong> received {formatDayTime(preview.payment.paidAt)}. Nothing moves until you confirm.
