@@ -176,7 +176,7 @@ export function RecentPayments({ rows }: { rows: AdminPaymentRow[] }) {
                     <StatusPill status={r.splitStatus ?? "received"} label={r.splitStatus ? undefined : "Not split"} />
                   </td>
                   <td className={`${td} whitespace-nowrap`}>
-                    <SignedAmount kobo={BigInt(r.amountKobo)} direction="out" />
+                    <SignedAmount kobo={BigInt(r.amountKobo)} direction="in" />
                     {r.testMode ? <span className="block text-xs text-gray-700">Test mode</span> : null}
                   </td>
                   <td className={`${td} text-right`}><ViewUser id={r.userId} name={r.name} /></td>
