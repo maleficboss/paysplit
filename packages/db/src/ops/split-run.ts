@@ -390,3 +390,42 @@ export async function listSalaryPayments(db: Db, userId: string, limit = 20) {
     .orderBy(desc(salaryPayments.paidAt))
     .limit(limit);
 }
+
+/**
+ * Recent allocations across runs for the dashboard and transaction history
+ * (FR-21, FR-22): one row per rule outcome, newest run first, with the
+ * destination's category and the latest transfer attempt for beneficiaries.
+ * Read-only.
+ */
+export async function listAllocationActivity(db: Db, userId: string, limit = 50) {
+  const rows = await db
+    .select({
+      allocation: splitAllocations,
+      startedAt: splitExecutions.startedAt,
+      executionReference: splitExecutions.reference,
+      trigger: splitExecutions.trigger,
+      walletCategory: wallets.category,
+      beneficiaryCategory: beneficiaries.category,
+      beneficiaryBank: beneficiaries.bankName,
+      beneficiaryAccountLast4: sql<string | null>`right(${beneficiaries.accountNumber}, 4)`,
+    })
+    .from(splitAllocations)
+    .innerJoin(splitExecutions, eq(splitExecutions.id, splitAllocations.executionId))
+    .leftJoin(wallets, eq(wallets.id, splitAllocations.walletId))
+    .leftJoin(beneficiaries, eq(beneficiaries.id, splitAllocations.beneficiaryId))
+    .where(eq(splitAllocations.userId, userId))
+    .orderBy(desc(splitExecutions.startedAt), asc(splitAllocations.position))
+    .limit(limit);
+  const attempts = rows.length
+    ? await db
+        .select()
+        .from(transfers)
+        .where(inArray(transfers.allocationId, rows.map((r) => r.allocation.id)))
+        .orderBy(asc(transfers.attempt))
+    : [];
+  return rows.map((r) => ({
+    ...r,
+    category: r.walletCategory ?? r.beneficiaryCategory ?? null,
+    latestTransfer: attempts.filter((t) => t.allocationId === r.allocation.id).at(-1) ?? null,
+  }));
+}

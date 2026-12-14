@@ -61,16 +61,37 @@
   --color-primary-800: #144362;
   --color-primary-850: #0f324a;
 
+  /* Wallet card accents seen in the Figma wallet cards (fills and icons only). */
+  --color-purple: #8e51ff;
+  --color-purple-700: #6b2fd6; /* 6.2:1 on white, for small text */
+
+  /* Signed-in hero: near-black to deep navy, as in the Figma dashboard. */
+  --color-hero: #05080c;
+
   /* Modals: 400–678 px wide, 20 px radius, Figma "Shadow xl" */
   --radius-modal: 20px;
   --shadow-xl: 0 8px 8px -4px rgb(16 24 40 / 0.04), 0 20px 24px -4px rgb(16 24 40 / 0.1);
+  --shadow-xs: 0 1px 2px 0 rgb(16 24 40 / 0.05);
 }
 
 @theme inline {
-  --font-sans: var(--font-dm-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 }
 
 body {
   background-color: var(--color-page);
   color: var(--color-gray-850);
+}
+
+/* Light blue wash used on the Figma stat cards. */
+.stat-wash {
+  background-image: linear-gradient(160deg, var(--color-primary-50) 0%, #f5fbff 60%, #ffffff 100%);
+}
+
+/* Dark hero behind the dashboard greeting. */
+.hero-wash {
+  background-color: var(--color-hero);
+  background-image:
+    radial-gradient(120% 140% at 75% 0%, rgb(20 67 98 / 0.55) 0%, transparent 60%),
+    linear-gradient(180deg, #020305 0%, #07131d 100%);
 }

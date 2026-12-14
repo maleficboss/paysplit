@@ -1,6 +1,7 @@
 import { getKycState } from "@paysplit/db";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { PageBody } from "@/components/app-shell";
 import { redirect } from "next/navigation";
 import { getOrCreateProfile, requireVerifiedUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
@@ -20,6 +21,7 @@ export default async function KycPage() {
   const state = await getKycState(getDb(), user.id);
 
   return (
+    <PageBody>
     <div className="mx-auto flex w-full max-w-[640px] flex-col gap-6 rounded-modal bg-surface p-6 shadow-xl sm:p-8">
       <header className="flex flex-col gap-1">
         <p className="text-sm font-semibold text-primary-700">Complete KYC</p>
@@ -39,5 +41,6 @@ export default async function KycPage() {
         Back to the dashboard
       </Link>
     </div>
+    </PageBody>
   );
 }

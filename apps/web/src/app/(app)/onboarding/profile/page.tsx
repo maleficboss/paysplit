@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { PageBody } from "@/components/app-shell";
 import { getOrCreateProfile, requireVerifiedUser } from "@/lib/auth";
 import { countryOptions } from "@/lib/phone";
 import { ProfileForm } from "./profile-form";
@@ -14,6 +15,7 @@ export default async function ProfileSetupPage() {
   const saved = profile.phoneE164 && profile.country ? { country: profile.country, phone: profile.phoneE164 } : null;
 
   return (
+    <PageBody>
     <div className="mx-auto flex w-full max-w-[560px] flex-col gap-6 rounded-modal bg-surface p-6 shadow-xl sm:p-8">
       <header className="flex flex-col gap-1">
         <p className="text-sm font-semibold text-primary-700">Step 1 of 3 · Profile basics</p>
@@ -27,5 +29,6 @@ export default async function ProfileSetupPage() {
         Skip for now and go to the dashboard
       </Link>
     </div>
+    </PageBody>
   );
 }

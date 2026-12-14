@@ -32,6 +32,7 @@ import {
   dispatchTransfers,
   getExecution,
   getUserBalances,
+  listAllocationActivity,
   OpError,
   pauseRule,
   previewRunNow,
@@ -277,6 +278,22 @@ describe("salary webhook → ledger → split (FR-18, FR-19, FR-27)", () => {
 
     const tb = await trialBalance();
     expect(tb.debits).toBe(tb.credits);
+  });
+
+  it("lists the run's allocations as activity with categories and the latest transfer (FR-21, FR-22)", async () => {
+    const u = await briefUser();
+    const outcome = await processPaymentEvent(db, salaryEvent(u.accountNumber));
+    const activity = await listAllocationActivity(db, u.userId);
+    expect(activity.map((r) => [r.allocation.ruleName, r.allocation.destinationType, r.category, r.latestTransfer?.status ?? null])).toEqual([
+      ["Invest 10%", "wallet", "savings", null],
+      ["Mum", "beneficiary", "family", "pending"],
+      ["Brother", "beneficiary", "family", "pending"],
+      ["Save", "wallet", "savings", null],
+    ]);
+    expect(activity.every((r) => r.allocation.executionId === outcome.executionId)).toBe(true);
+    // Scoped to the owner.
+    const other = await createUser();
+    expect(await listAllocationActivity(db, other.userId)).toEqual([]);
   });
 
   it("ignores the same webhook delivered twice: one payment, one run, one set of transfers", async () => {

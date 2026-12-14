@@ -1,17 +1,16 @@
-import { getUserBalances, listExecutions, salaryAccounts } from "@paysplit/db";
+import { formatNaira, SKIP_REASON_LABEL } from "@paysplit/core";
+import { getUserBalances, listAllocationActivity, listBeneficiaries, listExecutions, listRules, listSalaryPayments, listWallets, salaryAccounts } from "@paysplit/db";
 import { eq } from "drizzle-orm";
 import type { Metadata } from "next";
-import Link from "next/link";
 import { ActionButton } from "@/components/action-button";
-import { CopyButton } from "@/components/copy-button";
-import { Notice } from "@/components/form";
-import { ButtonLink, Card, EmptyState, Money, StatusPill, formatDate } from "@/components/ui";
+import { StatusPill, formatDay } from "@/components/ui";
 import { getOrCreateProfile, requireVerifiedUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { categoryLabel } from "@/lib/wallet-style";
+import { DashboardView, type DashboardData } from "./dashboard-view";
+import type { ActivityRow, OnboardingStep } from "./widgets";
 
 export const metadata: Metadata = { title: "Dashboard · PaySplit" };
-
-type StepState = "done" | "todo" | "locked";
 
 const KYC_LABEL: Record<string, string> = {
   not_started: "Not started",
@@ -23,10 +22,43 @@ const KYC_LABEL: Record<string, string> = {
   reverification_required: "Re-verification required",
 };
 
+const TZ = "Africa/Lagos";
+const MONTHS = 9;
+
+/** Lagos calendar parts for a date. */
+function lagosParts(d: Date) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone: TZ, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", hourCycle: "h23", weekday: "long" })
+      .formatToParts(d)
+      .map((p) => [p.type, p.value]),
+  );
+  return { year: Number(parts.year), month: Number(parts.month), day: Number(parts.day), hour: Number(parts.hour), weekday: parts.weekday ?? "" };
+}
+
+const ordinal = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th"}`;
+const monthKey = (year: number, month: number) => `${year}-${String(month).padStart(2, "0")}`;
+
+/** The next date (Lagos) on which the expected salary day falls, clamped to short months. */
+function nextExpectedDate(day: number, now: Date): string {
+  const t = lagosParts(now);
+  let year = t.year;
+  let month = t.month;
+  const daysIn = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (Math.min(day, daysIn(year, month)) < t.day) {
+    month += 1;
+    if (month > 12) {
+      month = 1;
+      year += 1;
+    }
+  }
+  const d = Math.min(day, daysIn(year, month));
+  return new Date(Date.UTC(year, month - 1, d, 12)).toLocaleDateString("en-US", { timeZone: TZ, month: "short", day: "numeric", year: "numeric" });
+}
+
 /**
- * FR-02: the dashboard is open as soon as the email is verified. It shows
- * which onboarding steps are left and which actions stay locked until KYC is
- * approved. Interim layout; block 3 builds the Figma dashboard.
+ * FR-02, FR-21: the dashboard is open as soon as the email is verified. Every
+ * figure comes from the ledger or the recorded runs; nothing is computed on
+ * the client.
  */
 export default async function DashboardPage(props: PageProps<"/dashboard">) {
   const params = await props.searchParams;
@@ -35,143 +67,155 @@ export default async function DashboardPage(props: PageProps<"/dashboard">) {
   const profileDone = Boolean(profile.profileCompletedAt);
   const kycApproved = profile.kycStatus === "approved";
   const db = getDb();
-  const [[account], balances, runs] = await Promise.all([
+  const [[account], balances, runs, activity, wallets, beneficiaries, rules, payments] = await Promise.all([
     db.select().from(salaryAccounts).where(eq(salaryAccounts.userId, user.id)),
     getUserBalances(db, user.id),
-    listExecutions(db, user.id, 5),
+    listExecutions(db, user.id, 60),
+    listAllocationActivity(db, user.id, 7),
+    listWallets(db, user.id),
+    listBeneficiaries(db, user.id),
+    listRules(db, user.id),
+    listSalaryPayments(db, user.id, 60),
   ]);
 
-  const steps: { title: string; detail: string; state: StepState; href?: string; cta?: string }[] = [
-    { title: "Verify your email", detail: "Done.", state: "done" },
+  const now = new Date();
+  const t = lagosParts(now);
+  const greeting = t.hour < 12 ? "Good Morning" : t.hour < 17 ? "Good Afternoon" : "Good Evening";
+  const today = `${t.weekday}, ${now.toLocaleDateString("en-US", { timeZone: TZ, month: "long" })} ${ordinal(t.day)}, ${t.year}`;
+
+  // Cash flow for the last nine Lagos calendar months.
+  const months: { key: string; label: string; toWalletsKobo: bigint; toBeneficiariesKobo: bigint }[] = [];
+  for (let i = MONTHS - 1; i >= 0; i--) {
+    const d = new Date(Date.UTC(t.year, t.month - 1 - i, 15));
+    months.push({
+      key: monthKey(d.getUTCFullYear(), d.getUTCMonth() + 1),
+      label: d.toLocaleDateString("en-US", { month: "short", year: "2-digit", timeZone: "UTC" }),
+      toWalletsKobo: 0n,
+      toBeneficiariesKobo: 0n,
+    });
+  }
+  const byKey = new Map(months.map((m) => [m.key, m]));
+  for (const { execution: e } of runs) {
+    const p = lagosParts(e.startedAt);
+    const m = byKey.get(monthKey(p.year, p.month));
+    if (m) {
+      m.toWalletsKobo += e.totalToWalletsKobo;
+      m.toBeneficiariesKobo += e.totalToBeneficiariesKobo;
+    }
+  }
+  let receivedInPeriodKobo = 0n;
+  for (const { payment } of payments) {
+    const p = lagosParts(payment.paidAt);
+    if (byKey.has(monthKey(p.year, p.month))) receivedInPeriodKobo += payment.amountKobo;
+  }
+
+  const latest = runs[0];
+  const activeRules = rules.filter((r) => r.status === "active").length;
+  const hasDestination = wallets.length + beneficiaries.length > 0;
+
+  const steps: OnboardingStep[] = [
+    { title: "Signup Account", detail: "Create your Paysplit account", done: true },
     {
-      title: "Set up your profile",
-      detail: profileDone ? "Country and phone number saved." : "Add your country and phone number.",
-      state: profileDone ? "done" : "todo",
-      href: "/onboarding/profile",
-      cta: profileDone ? "Edit profile" : "Continue setup",
+      title: "Complete KYC",
+      detail: kycApproved ? "Identity verified" : `Verify using a government-issued ID${profile.kycStatus !== "not_started" ? ` · ${KYC_LABEL[profile.kycStatus] ?? profile.kycStatus}` : ""}`,
+      done: kycApproved,
+      href: profileDone ? "/onboarding/kyc" : "/onboarding/profile",
+      ...(profile.kycStatus !== "not_started" || profileDone ? { status: profile.kycStatus } : {}),
     },
     {
-      title: "Verify your identity",
-      detail: kycApproved ? "Approved." : `Status: ${KYC_LABEL[profile.kycStatus] ?? profile.kycStatus}. BVN or NIN plus a selfie check.`,
-      state: kycApproved ? "done" : profileDone ? "todo" : "locked",
-      ...(profileDone && !kycApproved ? { href: "/onboarding/kyc", cta: profile.kycStatus === "not_started" ? "Verify identity" : "Continue verification" } : {}),
+      title: "Setup Checklist",
+      detail: "Add a wallet or beneficiary and set your first rule.",
+      done: hasDestination && activeRules > 0,
+      href: hasDestination ? "/rules" : "/destinations",
+      ...(hasDestination ? { status: "in_progress" } : {}),
     },
   ];
-  const allDone = steps.every((s) => s.state === "done");
 
-  return (
-    <>
-      <section className="rounded-modal bg-primary-850 p-6 text-white sm:p-8">
-        <p className="text-sm text-primary-100">Welcome to PaySplit</p>
-        <h1 className="text-3xl font-bold">Hello, {profile.firstName || "there"}</h1>
-      </section>
+  const notification = !kycApproved
+    ? { text: "Welcome to Paysplit. Your next step is to complete onboarding and verify your identity.", href: profileDone ? "/onboarding/kyc" : "/onboarding/profile" }
+    : latest
+      ? {
+          text: `Split ${formatNaira(latest.execution.totalAllocatedKobo, { kobo: "auto" })} from your ${formatNaira(latest.payment.amountKobo, { kobo: "auto" })} salary on ${formatDay(latest.execution.startedAt)}.`,
+          href: `/splits/${latest.execution.id}`,
+        }
+      : account?.status === "active"
+        ? { text: "Your salary account is ready. Share its details with your employer to start splitting.", href: "/dashboard#salary-balance" }
+        : { text: "Your identity is verified. Create your salary account to receive your salary.", href: "/dashboard#salary-balance" };
 
-      {params.profile === "saved" ? <Notice tone="success">Your profile is saved.</Notice> : null}
-      {params.password === "updated" ? <Notice tone="success">Your password was updated.</Notice> : null}
-
-      {kycApproved ? (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <Card title="Salary account">
-            {account?.status === "active" ? (
-              <>
-                <dl className="grid gap-2 text-sm">
-                  <div><dt className="text-gray-700">Account number</dt><dd className="text-2xl font-bold tracking-wider text-gray-850">{account.accountNumber}</dd></div>
-                  <div><dt className="text-gray-700">Account name</dt><dd className="font-semibold">{account.accountName}</dd></div>
-                  <div><dt className="text-gray-700">Bank</dt><dd className="font-semibold">{account.bankName}</dd></div>
-                </dl>
-                <CopyButton text={`${account.accountName}\n${account.accountNumber}\n${account.bankName}`} label="Copy account details" />
-                <p className="text-sm text-gray-700">Give these details to your employer. Your split runs when a salary payment is confirmed here.</p>
-              </>
-            ) : (
-              <>
-                <p className="flex items-center gap-2 text-gray-800">
-                  Status: <StatusPill status={account?.status ?? "none"} />
-                </p>
-                {account?.failureReason ? <p role="alert" className="text-sm text-danger-700">{account.failureReason}</p> : null}
-                <ActionButton path="/salary-account" busyLabel="Creating account…">
-                  {account ? "Retry creating my salary account" : "Create my salary account"}
-                </ActionButton>
-              </>
-            )}
-          </Card>
-          <Card title="Balances" actions={<ButtonLink href="/splits">Run Now</ButtonLink>}>
-            <dl className="grid grid-cols-2 gap-3 text-sm">
-              <div><dt className="text-gray-700">Salary account (free to split)</dt><dd className="text-xl font-bold"><Money kobo={balances.salaryKobo} /></dd></div>
-              <div><dt className="text-gray-700">Total in wallets</dt><dd className="text-xl font-bold"><Money kobo={balances.totalWalletsKobo} /></dd></div>
-              <div><dt className="text-gray-700">Transfers awaiting confirmation</dt><dd className="font-semibold"><Money kobo={balances.inTransitKobo} /></dd></div>
-            </dl>
-            <p className="text-xs text-gray-700">Every balance is summed from the double-entry ledger.</p>
-          </Card>
-        </div>
+  const accountActive = account?.status === "active" && account.accountNumber;
+  const accountSlot = accountActive ? undefined : kycApproved ? (
+    <div className="flex flex-col gap-2">
+      <p className="flex items-center gap-2 text-sm text-gray-800">
+        Salary account: <StatusPill status={account?.status ?? "none"} />
+      </p>
+      {account?.failureReason ? (
+        <p role="alert" className="text-sm text-danger-700">
+          {account.failureReason}
+        </p>
       ) : null}
-
-      <Card title="Recent splits" actions={<ButtonLink href="/splits" variant="secondary">All splits</ButtonLink>}>
-        {runs.length === 0 ? (
-          <EmptyState title="No activity yet">Your first split runs when your salary arrives.</EmptyState>
-        ) : (
-          <ul className="flex flex-col gap-2 text-sm">
-            {runs.map(({ execution: e, payment: p }) => (
-              <li key={e.id}>
-                <Link href={`/splits/${e.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-150 p-3 hover:bg-offwhite-50">
-                  <span>{formatDate(e.startedAt)} · salary <Money kobo={p.amountKobo} /> · allocated <Money kobo={e.totalAllocatedKobo} /></span>
-                  <StatusPill status={e.status} />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-
-      {!allDone ? (
-      <section aria-labelledby="onboarding-heading" className="flex flex-col gap-4 rounded-modal bg-surface p-6 shadow-xl sm:p-8">
-        <h2 id="onboarding-heading" className="text-xl font-bold text-gray-850">
-          Complete onboarding
-        </h2>
-        <ol className="flex flex-col gap-3">
-          {steps.map((step, index) => (
-            <li key={step.title} className="flex flex-col gap-3 rounded-xl border border-gray-150 p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-3">
-                <span
-                  aria-hidden="true"
-                  className={`flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
-                    step.state === "done" ? "bg-success-700 text-white" : step.state === "todo" ? "bg-primary-700 text-white" : "bg-gray-100 text-gray-700"
-                  }`}
-                >
-                  {step.state === "done" ? "✓" : index + 1}
-                </span>
-                <div>
-                  <p className="font-semibold text-gray-850">
-                    {step.title}
-                    <span className="sr-only">: {step.state === "done" ? "complete" : step.state === "todo" ? "to do" : "locked"}</span>
-                  </p>
-                  <p className="text-sm text-gray-700">{step.detail}</p>
-                </div>
-              </div>
-              {step.href && step.cta ? (
-                <Link
-                  href={step.href}
-                  className="w-fit rounded-full bg-primary-700 px-5 py-2 text-sm font-semibold text-white hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:outline-none"
-                >
-                  {step.cta}
-                </Link>
-              ) : null}
-            </li>
-          ))}
-        </ol>
-      </section>
-      ) : null}
-
-      {!kycApproved ? (
-        <section aria-labelledby="locked-heading" className="flex flex-col gap-2 rounded-modal border border-warning/50 bg-warning/5 p-6">
-          <h2 id="locked-heading" className="font-bold text-gray-850">
-            Money movement is locked until your identity is approved
-          </h2>
-          <p className="text-gray-700">
-            You can already explore the dashboard and set up wallets, beneficiaries and draft split rules. Activating rules, running
-            splits and sending transfers unlock once your identity verification is approved.
-          </p>
-        </section>
-      ) : null}
-    </>
+      <ActionButton path="/salary-account" busyLabel="Creating account…">
+        {account ? "Retry creating my salary account" : "Create my salary account"}
+      </ActionButton>
+    </div>
+  ) : (
+    <p className="text-sm text-gray-800">Your dedicated account number appears here once your identity is verified.</p>
   );
+
+  const activityRows: ActivityRow[] = activity.map(({ allocation: a, startedAt, category, latestTransfer }) => {
+    const skipped = a.status === "skipped";
+    const status = skipped ? "skipped" : a.destinationType === "beneficiary" ? (latestTransfer?.status ?? a.status) : a.status;
+    return {
+      id: a.id,
+      href: `/splits/${a.executionId}`,
+      name: `${a.destinationName}${a.destinationType === "wallet" ? " Wallet" : ""}`,
+      type: a.destinationType,
+      category: category ? categoryLabel(category) : null,
+      date: formatDay(startedAt),
+      status,
+      ...(skipped ? { statusLabel: SKIP_REASON_LABEL[a.skipReason ?? "insufficient_funds"] } : {}),
+      amount: skipped ? formatNaira(0n, { kobo: "auto" }) : `-${formatNaira(a.allocatedKobo, { kobo: "auto" })}`,
+      tone: skipped ? "none" : "out",
+    };
+  });
+
+  const notices: DashboardData["notices"] = [];
+  if (params.profile === "saved") notices.push({ tone: "success", text: "Your profile is saved." });
+  if (params.password === "updated") notices.push({ tone: "success", text: "Your password was updated." });
+
+  const data: DashboardData = {
+    firstName: profile.firstName,
+    greeting,
+    today,
+    notices,
+    notification,
+    canRunNow: kycApproved && balances.salaryKobo > 0n,
+    steps,
+    salaryKobo: balances.salaryKobo,
+    account: accountActive ? { number: account.accountNumber!, name: account.accountName ?? "", bank: account.bankName ?? "" } : null,
+    accountSlot,
+    lastRun: latest
+      ? {
+          allocatedKobo: latest.execution.totalAllocatedKobo,
+          baseKobo: latest.execution.baseKobo,
+          toWalletsKobo: latest.execution.totalToWalletsKobo,
+          toBeneficiariesKobo: latest.execution.totalToBeneficiariesKobo,
+          remainderKobo: latest.execution.remainderKobo,
+          date: formatDay(latest.execution.startedAt),
+        }
+      : null,
+    activeRules,
+    totalWalletsKobo: balances.totalWalletsKobo,
+    targetWallets: wallets.filter((w) => w.targetKobo !== null).length,
+    nextRun: {
+      date: profile.expectedSalaryDay ? nextExpectedDate(profile.expectedSalaryDay, now) : null,
+      fundsAvailable: balances.salaryKobo > 0n,
+    },
+    months,
+    receivedInPeriodKobo,
+    periodLabel: `last ${MONTHS} months`,
+    activity: activityRows,
+    wallets: wallets.map((w) => ({ id: w.id, name: w.name, category: w.category, balanceKobo: balances.wallets.find((b) => b.walletId === w.id)?.balanceKobo ?? 0n })),
+  };
+
+  return <DashboardView d={data} />;
 }
