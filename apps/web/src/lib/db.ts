@@ -5,7 +5,7 @@ import { MissingEnvError } from "@/lib/env";
 let db: ReturnType<typeof createDb> | undefined;
 
 /**
- * Server-only Drizzle client on the Supabase transaction pooler. It connects
+ * Server-only Drizzle client on the Supabase session pooler. It connects
  * as the database owner and bypasses row-level security, so every query must
  * be scoped to the signed-in user by the caller.
  */

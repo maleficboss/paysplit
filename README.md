@@ -56,7 +56,7 @@ Details: [docs/architecture.md](docs/architecture.md).
 
 ## Supabase setup
 
-1. **Database:** set `DATABASE_URL_DIRECT` (session pooler, port 5432) and run `pnpm db:migrate`, or add it as the GitHub Actions secret `DATABASE_URL_DIRECT` and CI applies migrations on every push to `main`.
+1. **Database:** set `DATABASE_URL` in Vercel to the **session pooler** string (port 5432), not the transaction pooler (6543), which stalls postgres.js queries until the function times out. Set `DATABASE_URL_DIRECT` (the same session pooler string) and run `pnpm db:migrate`, or add it as the GitHub Actions secret `DATABASE_URL_DIRECT` and CI applies migrations on every push to `main`.
 2. **Authentication → URL Configuration:** Site URL is the live URL. Add `https://<your-app>.vercel.app/**` and `http://localhost:3000/**` to Redirect URLs.
 3. **Authentication → Sign In / Providers → Email:** keep "Confirm email" on. Set the minimum password length to 8 and require lowercase, uppercase, digits and symbols, to match the form.
 4. **Email delivery:** Supabase's built-in sender only delivers to members of the Supabase project's team. To let anyone sign up, set a custom SMTP sender under Authentication → Emails → SMTP Settings. To offer a code as well as a link, add `{{ .Token }}` to the "Confirm signup" template; the verify page accepts either.
