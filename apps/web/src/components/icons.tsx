@@ -216,10 +216,10 @@ export const ShieldIcon = (p: IconProps) => (
 );
 
 /** The Paysplit mark: a blue disc with a diagonal split, as in the Figma logo. */
-export function LogoMark({ size = 28 }: { size?: number }) {
+export function LogoMark({ size = 28, tone = "blue" }: { size?: number; tone?: "blue" | "dark" }) {
   return (
     <svg width={size} height={size} viewBox="0 0 28 28" aria-hidden="true" focusable="false">
-      <circle cx="14" cy="14" r="13" fill="var(--color-primary-500)" />
+      <circle cx="14" cy="14" r="13" fill={tone === "dark" ? "#111" : "var(--color-primary-500)"} />
       <path d="M7.5 20.5 20.5 7.5" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
     </svg>
   );

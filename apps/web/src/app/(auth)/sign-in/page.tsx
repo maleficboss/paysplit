@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AuthHeader, authLink } from "@/components/auth-ui";
 import { Notice } from "@/components/form";
 import { safeNextPath } from "@/lib/validation";
 import { SignInForm } from "./sign-in-form";
@@ -21,25 +22,17 @@ export default async function SignInPage(props: PageProps<"/sign-in">) {
 
   return (
     <div className="flex flex-col gap-6">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-bold text-gray-850">Welcome back</h1>
-        <p className="text-gray-700">Sign in to manage your salary splits.</p>
-      </header>
+      <AuthHeader title="Welcome back!">Please enter your details to log in to your account.</AuthHeader>
       {error && LINK_ERRORS[error] ? <Notice tone="error">{LINK_ERRORS[error]}</Notice> : null}
       {one("signed_out") ? <Notice tone="info">You have signed out.</Notice> : null}
       {one("reset") ? <Notice tone="success">Your password was updated. Sign in with your new password.</Notice> : null}
       <SignInForm next={next} />
-      <div className="flex flex-col items-center gap-2 text-sm text-gray-700">
-        <Link href="/forgot-password" className="font-semibold text-primary-700 underline-offset-2 hover:underline">
-          Forgot your password?
+      <p className="-mt-2 text-center text-sm text-gray-800">
+        Don&apos;t have an account?{" "}
+        <Link href="/sign-up" className={authLink}>
+          Create One
         </Link>
-        <p>
-          New to PaySplit?{" "}
-          <Link href="/sign-up" className="font-semibold text-primary-700 underline-offset-2 hover:underline">
-            Create an account
-          </Link>
-        </p>
-      </div>
+      </p>
     </div>
   );
 }

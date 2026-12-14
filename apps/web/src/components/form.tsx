@@ -2,6 +2,7 @@
 
 import { useId, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
+import { EyeIcon, EyeOffIcon } from "@/components/icons";
 import type { FormState } from "@/lib/validation";
 
 const inputClass =
@@ -64,15 +65,15 @@ export function PasswordField(props: Omit<FieldProps, "type">) {
   const [visible, setVisible] = useState(false);
   return (
     <div className="relative">
-      <TextField {...props} type={visible ? "text" : "password"} className="pr-20" />
+      <TextField {...props} type={visible ? "text" : "password"} className="pr-14" />
       <button
         type="button"
         onClick={() => setVisible((v) => !v)}
         aria-pressed={visible}
         aria-label={visible ? `Hide ${props.label.toLowerCase()}` : `Show ${props.label.toLowerCase()}`}
-        className="absolute top-[2.15rem] right-2 rounded-lg px-3 py-1.5 text-sm font-semibold text-primary-700 hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:outline-none"
+        className="absolute top-[2.15rem] right-2 rounded-lg p-2 text-gray-850 hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:outline-none"
       >
-        {visible ? "Hide" : "Show"}
+        {visible ? <EyeOffIcon /> : <EyeIcon />}
       </button>
     </div>
   );

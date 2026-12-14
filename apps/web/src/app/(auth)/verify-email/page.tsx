@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AuthHeader } from "@/components/auth-ui";
 import { Notice } from "@/components/form";
+import { buttonClass } from "@/components/ui";
 import { getPendingEmail, maskEmail } from "@/lib/auth";
 import { ResendForm, VerifyCodeForm } from "./verify-email-forms";
 
@@ -13,11 +15,10 @@ export default async function VerifyEmailPage(props: PageProps<"/verify-email">)
   if (!email) {
     return (
       <div className="flex flex-col gap-4">
-        <h1 className="text-2xl font-bold text-gray-850">Verify your email</h1>
-        <p className="text-gray-700">
+        <AuthHeader title="Verify your email">
           We could not tell which address to verify. Sign in with your email and password, and we will send a new link if you need one.
-        </p>
-        <Link href="/sign-in" className="w-fit rounded-full bg-primary-700 px-6 py-3 font-semibold text-white hover:bg-primary-800">
+        </AuthHeader>
+        <Link href="/sign-in" className={`${buttonClass.primary} h-12 w-full`}>
           Go to sign in
         </Link>
       </div>
@@ -26,13 +27,9 @@ export default async function VerifyEmailPage(props: PageProps<"/verify-email">)
 
   return (
     <div className="flex flex-col gap-6">
-      <header className="flex flex-col gap-2">
-        <h1 className="text-2xl font-bold text-gray-850">Check your email</h1>
-        <p className="text-gray-700">
-          We sent a verification link to <strong className="text-gray-850">{maskEmail(email)}</strong>. Open it in this browser to
-          continue. If the email shows a code instead, enter it below.
-        </p>
-      </header>
+      <AuthHeader title="Please check your email">
+        We sent a verification link to <strong className="text-gray-850">{maskEmail(email)}</strong>. Open it in this browser to continue. If the email shows a code instead, enter it below.
+      </AuthHeader>
       {params.reason === "unverified" ? <Notice tone="info">Verify your email address to finish signing in.</Notice> : null}
       <VerifyCodeForm />
       <div className="flex flex-col gap-2 border-t border-gray-150 pt-4">
