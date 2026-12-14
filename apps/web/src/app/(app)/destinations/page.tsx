@@ -1,75 +1,90 @@
-import { getUserBalances, listBeneficiaries, listWallets } from "@paysplit/db";
+import { formatNaira, SKIP_REASON_LABEL } from "@paysplit/core";
+import { getUserBalances, listAllocationActivity, listBeneficiaries, listRules, listWallets } from "@paysplit/db";
 import type { Metadata } from "next";
-import { Card, EmptyState, Money } from "@/components/ui";
+import { PageBody } from "@/components/app-shell";
+import { PageHeader, formatDay, formatDayTime } from "@/components/ui";
 import { requireVerifiedUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { maskAccountNumber } from "@/lib/views";
-import { BeneficiaryForm, WalletForm } from "./forms";
+import { categoryLabel } from "@/lib/wallet-style";
+import { DestinationsView, type BeneficiaryRow, type WalletActivityRow, type WalletCard } from "./destinations-view";
 
 export const metadata: Metadata = { title: "Destinations · PaySplit" };
 
 const WALLET_CATEGORIES = ["savings", "emergency", "rent", "bills", "education", "travel", "investment", "other"] as const;
 const BENEFICIARY_CATEGORIES = ["family", "personal", "rent", "utilities", "education", "bills", "other"] as const;
 
-/** FR-09, FR-12: wallets and beneficiaries. Interim layout; block 3 builds the Figma Destinations screens. */
-export default async function DestinationsPage() {
+/** FR-09 to FR-12: wallets (balances from the ledger) and beneficiaries (masked), as in the Figma Destinations frames. */
+export default async function DestinationsPage(props: PageProps<"/destinations">) {
+  const params = await props.searchParams;
   const user = await requireVerifiedUser("/destinations");
   const db = getDb();
-  const [wallets, beneficiaries, balances] = await Promise.all([listWallets(db, user.id), listBeneficiaries(db, user.id), getUserBalances(db, user.id)]);
+  const [wallets, beneficiaries, balances, rules, activity] = await Promise.all([
+    listWallets(db, user.id),
+    listBeneficiaries(db, user.id),
+    getUserBalances(db, user.id),
+    listRules(db, user.id),
+    listAllocationActivity(db, user.id, 200),
+  ]);
   const balanceOf = new Map(balances.wallets.map((w) => [w.walletId, w.balanceKobo]));
+  const ruleFor = new Map(rules.map((r) => [r.walletId ?? r.beneficiaryId, r]));
+
+  const walletCards: WalletCard[] = wallets.map((w) => {
+    const balance = balanceOf.get(w.id) ?? 0n;
+    const percent = w.targetKobo ? Number(balance >= w.targetKobo ? 100n : (balance * 100n) / w.targetKobo) : null;
+    return {
+      id: w.id,
+      name: w.name,
+      category: w.category,
+      categoryLabel: categoryLabel(w.category),
+      balance: formatNaira(balance, { kobo: "auto" }),
+      target: w.targetKobo ? formatNaira(w.targetKobo, { kobo: "auto" }) : null,
+      percent,
+      created: formatDay(w.createdAt),
+    };
+  });
+
+  const walletActivity: WalletActivityRow[] = activity
+    .filter((r) => r.allocation.destinationType === "wallet" && r.allocation.walletId)
+    .map(({ allocation: a, startedAt, executionReference, category }) => ({
+      id: a.id,
+      walletId: a.walletId!,
+      reference: executionReference,
+      name: `${a.destinationName} Wallet`,
+      category: categoryLabel(category ?? "other"),
+      date: formatDayTime(startedAt),
+      status: a.status,
+      ...(a.status === "skipped" ? { statusLabel: SKIP_REASON_LABEL[a.skipReason ?? "insufficient_funds"] } : {}),
+      amount: a.status === "skipped" ? formatNaira(0n, { kobo: "auto" }) : `+${formatNaira(a.allocatedKobo, { kobo: "auto" })}`,
+      href: `/splits/${a.executionId}`,
+    }));
+
+  const beneficiaryRows: BeneficiaryRow[] = beneficiaries.map((b) => {
+    const rule = ruleFor.get(b.id);
+    return {
+      id: b.id,
+      name: b.name,
+      accountName: b.accountName,
+      bankName: b.bankName,
+      accountMasked: maskAccountNumber(b.accountNumber).replace(/•/g, "*"),
+      category: categoryLabel(b.category),
+      ruleStatus: rule ? rule.status : null,
+      nextSplit: rule?.status === "active" ? "Next salary" : "—",
+    };
+  });
 
   return (
-    <>
-      <h1 className="text-2xl font-bold text-gray-850">Destinations</h1>
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card title="Wallets">
-          {wallets.length === 0 ? (
-            <EmptyState title="No wallet to display yet">Create a wallet to start saving from your salary.</EmptyState>
-          ) : (
-            <ul className="flex flex-col gap-3">
-              {wallets.map((w) => (
-                <li key={w.id} className="flex items-center justify-between rounded-xl border border-gray-150 p-4">
-                  <div>
-                    <p className="font-semibold text-gray-850">{w.name}</p>
-                    <p className="text-sm text-gray-700 capitalize">{w.category}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-semibold text-gray-850">
-                      <Money kobo={balanceOf.get(w.id) ?? 0n} />
-                    </p>
-                    {w.targetKobo ? (
-                      <p className="text-sm text-gray-700">
-                        Target <Money kobo={w.targetKobo} />
-                      </p>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-          <WalletForm categories={[...WALLET_CATEGORIES]} />
-        </Card>
-        <Card title="Beneficiaries">
-          {beneficiaries.length === 0 ? (
-            <EmptyState title="No beneficiary yet">Add a person or account you send money to every month.</EmptyState>
-          ) : (
-            <ul className="flex flex-col gap-3">
-              {beneficiaries.map((b) => (
-                <li key={b.id} className="flex items-center justify-between rounded-xl border border-gray-150 p-4">
-                  <div>
-                    <p className="font-semibold text-gray-850">{b.name}</p>
-                    <p className="text-sm text-gray-700">
-                      {b.accountName} · {b.bankName} {maskAccountNumber(b.accountNumber)}
-                    </p>
-                  </div>
-                  <span className="text-sm text-gray-700 capitalize">{b.category}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <BeneficiaryForm categories={[...BENEFICIARY_CATEGORIES]} />
-        </Card>
-      </div>
-    </>
+    <PageBody>
+      <PageHeader title="Destinations" crumbs={[{ href: "/dashboard", label: "Dashboard" }, { label: "Destinations" }]} />
+      <DestinationsView
+        wallets={walletCards}
+        activity={walletActivity}
+        beneficiaries={beneficiaryRows}
+        walletCategories={[...WALLET_CATEGORIES]}
+        beneficiaryCategories={[...BENEFICIARY_CATEGORIES]}
+        initialTab={params.tab === "beneficiaries" ? "beneficiaries" : "wallets"}
+        initialCreate={params.create === "wallet" ? "wallet" : params.create === "beneficiary" ? "beneficiary" : null}
+      />
+    </PageBody>
   );
 }
