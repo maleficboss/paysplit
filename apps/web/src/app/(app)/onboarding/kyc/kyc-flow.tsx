@@ -110,7 +110,12 @@ function IdentityStep({ state, onDone }: { state: KycState; onDone: (s: KycState
         <div className="flex gap-3">
           {(["nin", "bvn"] as const).map((type) => (
             <label key={type} className={`flex flex-1 cursor-pointer items-center gap-2 rounded-xl border p-4 ${idType === type ? "border-primary-700 bg-primary-50" : "border-gray-300"}`}>
-              <input type="radio" name="idType" value={type} checked={idType === type} onChange={() => setIdType(type)} className="size-4 accent-primary-700" />
+              <input type="radio" name="idType" value={type} checked={idType === type} onChange={() => {
+                  // A NIN and a BVN are different numbers: start fresh when the type changes.
+                  setIdType(type);
+                  setIdNumber("");
+                  setError(null);
+                }} className="size-4 accent-primary-700" />
               <span className="font-semibold text-gray-850">{type === "nin" ? "NIN" : "BVN"}</span>
             </label>
           ))}
