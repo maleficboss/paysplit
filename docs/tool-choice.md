@@ -1,26 +1,50 @@
 # Tool choices
 
-_Draft from day 0. Updated to what was actually used before hand-in._ Every tool has a free tier.
+[PaySplit overview](../README.md) · [Architecture](architecture.md)
 
-| Layer | Choice | Why |
-| --- | --- | --- |
-| Language | TypeScript | One language for the web app, API and scripts, with types on every money value. |
-| Monorepo | pnpm workspaces | Fast installs, strict dependency isolation, and Vercel detects it with no setup. Turborepo isn't needed at this size. |
-| Web app and API | Next.js 16 (App Router) | One deploy serves the pages, the admin area and the `/api/v1` routes. |
-| Styling | Tailwind CSS 4 | The Figma colours become theme tokens, and the default palette is removed so only Figma colours can be used. |
-| Core engine | `packages/core`, plain TypeScript | The ledger, split engine and ports have no framework or vendor code, so they are easy to test, and lint enforces the boundary. |
-| Money type | `bigint` kobo | Integer minor units with no way to hold a fraction, so no float errors. Fits Postgres `bigint`. |
-| Database | Supabase Postgres + Drizzle ORM 0.45 + postgres.js 3 | Managed Postgres with typed queries and SQL migrations. Unique constraints and triggers enforce idempotency and the ledger rules. postgres.js 3 because Drizzle 0.45 is built against it. |
-| Database tests | PGlite | Real Postgres compiled to WebAssembly, so CI runs the actual migrations and constraint tests with no database server or secrets. |
-| Sign-in | Supabase Auth + `@supabase/ssr` | Real email and password sign-up, email verification and password reset, with the session in secure cookies that Server Actions and the proxy can read. |
-| Phone numbers | libphonenumber-js | Validates a number against the chosen country's numbering plan and stores it as E.164 (FR-03). |
-| KYC | Dojah sandbox | BVN or NIN lookup, a liveness check and a selfie-to-record face match, with free, predictable test data (NIN 70123456789, BVN 22222222222). Behind the `VerificationProvider` port. |
-| Encryption at rest | Node `crypto`, AES-256-GCM | The BVN or NIN must be sent again at the liveness step, so it is stored sealed with a server-only key rather than in plain text. No extra service. |
-| Payments | Paystack test mode | Dedicated virtual accounts per user (`test-bank`), salary pay-ins from Paystack's demo bank arriving as signed `charge.success` webhooks, and transfers whose `reference` is our idempotency key. Behind the `PaymentProvider` port. Dr Praise's choice over HePaid. |
-| Email | Resend | Free tier and a simple API; also used as Supabase Auth's SMTP. |
-| Validation and API docs | Zod 4 + an OpenAPI generator | One schema validates input and documents `/api/v1/openapi.json`. |
-| Tests | Vitest | Fast TypeScript unit tests for money, the ledger and the split engine. |
-| Errors | Sentry | Free error tracking, which the scope grades. |
-| Hosting | Vercel Hobby | Functions don't sleep, so webhooks get a fast reply (Paystack retries a delivery that takes more than 30 seconds in test mode). |
-| Scheduler | Vercel Cron + GitHub Actions | Hobby cron runs once a day; a GitHub Actions job calls the sweep every 15 minutes. |
-| CI | GitHub Actions | Lint, typecheck and tests on every push, then applies database migrations on main; free for public repos. |
+The most important design choice was to keep the split calculation independent of the payment provider. A salary can arrive through a dedicated account or a test checkout. Once the server verifies the payment, both routes use the same allocation rules and ledger.
+
+## Application and interface
+
+| Choice | Why it fits PaySplit |
+| --- | --- |
+| TypeScript on Node.js 22 | The API, database operations and split engine share types for money, payment events and transfer outcomes. |
+| pnpm workspaces | The web app and three packages share a lockfile. A single command runs checks across the workspace. |
+| Next.js 16 App Router and React | One deployment serves employee pages, the admin console and the API. Server code checks access before fetching records. Client components handle interactive forms and previews. |
+| Tailwind CSS 4 | Shared design tokens and components give forms, status badges and dialogs consistent spacing, colours and focus states. |
+| Zod 4 and libphonenumber-js | Zod validates request bodies. Phone validation uses the selected country and stores numbers in international E.164 format. |
+
+## Money and persistence
+
+The [core package](../packages/core/src) uses TypeScript without a web framework. Its [provider interfaces](../packages/core/src/ports.ts) describe what PaySplit needs from a provider. The [adapters](../packages/providers/src) translate vendor requests and responses, which lets tests substitute predictable outcomes for timeouts and failures.
+
+| Choice | Why it fits PaySplit |
+| --- | --- |
+| Integer kobo and basis points | A naira contains 100 kobo and a percentage point contains 100 basis points. Integer arithmetic lets the engine round down consistently and leave the exact remainder in the salary account. |
+| Double-entry ledger | Each movement produces balanced postings. Calculating balances from those postings gives an auditable history and avoids a second balance that could drift. |
+| Supabase Postgres | Transactions keep related updates together. Database constraints reject duplicate credits and split runs, and triggers enforce journal balance. |
+| Drizzle ORM and postgres.js | Typed queries share the schema with the application. SQL migrations make database changes reviewable and repeatable. |
+| Supabase session pooler | The app and migration job use port 5432. During deployment testing, the transaction pooler caused queries to stall until the function timed out. |
+
+## Identity and payments
+
+**Supabase Auth** handles signup, email confirmation, sign-in and password recovery. The server uses `@supabase/ssr` to read the session and checks the admin role before permitting admin operations. Authentication emails use the sender configured in Supabase. The dashboard shows account and split updates, while payment event emails remain outstanding.
+
+**Dojah sandbox** provides an integration path for BVN or NIN lookup and selfie verification. The server enforces the identity gate. Node’s crypto module uses AES-256-GCM to protect the identity number between verification steps. Simulated responses let the workflow run without establishing real identity assurance.
+
+**Paystack test mode** supports bank resolution, checkout, signed payment events and beneficiary transfers. The demo business could create a customer but could not provision a dedicated account, so an admin can start a tagged test checkout. The server validates the signature, customer, amount and pending request reference before accepting a checkout. A cancelled request cannot credit a later checkout.
+
+PaySplit sends the transfer’s idempotency key as its Paystack reference. If a response is lost, the [reconciliation job](../packages/db/src/ops/transfers.ts) checks the reference before deciding whether to resend. This distinction matters because a timeout can occur after the provider has accepted the transfer.
+
+## Verification and deployment
+
+| Choice | What it covers |
+| --- | --- |
+| Vitest | Runs core arithmetic, allocation, provider, database and web regression tests in TypeScript. |
+| PGlite | Runs PostgreSQL migrations and integration tests in an isolated database, including duplicate payments, cancellation and uncertain transfers. |
+| React server rendering and jsdom | Server rendering checks signed currency amounts. jsdom exercises the cancellation dialog, including dismissal, confirmation and recovery after an API error. |
+| Vercel | Hosts the Next.js app, API and webhook endpoint together. The deployment schedules a daily reconciliation run. |
+| GitHub Actions | Runs lint, type checking and tests before configured migrations on main. A separate workflow schedules reconciliation every 15 minutes when its URL and secret are configured. |
+| Application logs | Server logs help diagnose API and webhook failures. External error monitoring remains outstanding. |
+
+See the [known gaps](../README.md#known-gaps) for the remaining assessment limitations.
