@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useId, useMemo, useState } from "react";
 import { Pager, SearchBox } from "@/components/controls";
 import { ChevronRight, EyeIcon, RefreshIcon } from "@/components/icons";
@@ -39,15 +40,23 @@ export type AdminPaymentRow = {
   testMode: boolean;
 };
 
+const normalize = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+
 const matches = (q: string, ...fields: string[]) => {
-  const term = q.trim().toLowerCase();
-  return !term || fields.some((f) => f.toLowerCase().includes(term));
+  const term = normalize(q);
+  return !term || fields.some((f) => normalize(f).includes(term));
 };
 
-function Employee({ name, email, narrow = false }: { name: string; email: string; narrow?: boolean }) {
+function Employee({ id, name, email, narrow = false }: { id: string; name: string; email: string; narrow?: boolean }) {
   return (
     <span className="flex min-w-0 flex-col">
-      <span className="text-gray-850">{name}</span>
+      <Link
+        href={`/admin/users/${id}`}
+        prefetch={false}
+        className="w-fit rounded font-medium text-primary-800 underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:outline-none"
+      >
+        {name}
+      </Link>
       <span className={`${narrow ? "max-w-36" : "max-w-44"} truncate text-xs text-gray-700`} title={email}>{email}</span>
     </span>
   );
@@ -68,6 +77,9 @@ function ViewUser({ id, name }: { id: string; name: string }) {
 /** Tighter cells for the two half-width overview tables. */
 const th = table.th.replace("px-4", "px-3");
 const td = table.td.replace("px-4", "px-3");
+
+// Keep profile controls reachable while the wider financial columns scroll.
+const actionCell = "sticky right-0 z-10 bg-white text-right shadow-[-1px_0_0_var(--color-gray-100)]";
 
 const verificationText = (status: string) => (status === "approved" ? "Verified" : STATUS_LABEL[status] ?? status);
 
@@ -106,17 +118,17 @@ export function RecentUsers({ rows }: { rows: AdminUserRow[] }) {
                 <th scope="col" className={th}>Joined</th>
                 <th scope="col" className={th}>Verification</th>
                 <th scope="col" className={th}>Status</th>
-                <th scope="col" className={`${th} text-right`}>Action</th>
+                <th scope="col" className={`${th} ${actionCell}`}>Action</th>
               </tr>
             </thead>
             <tbody>
               {shown.map((r) => (
                 <tr key={r.id} className={table.tr}>
-                  <td className={td}><Employee name={r.name} email={r.email} /></td>
+                  <td className={td}><Employee id={r.id} name={r.name} email={r.email} /></td>
                   <td className={`${td} whitespace-nowrap`}>{formatDay(r.joined)}</td>
                   <td className={`${td} whitespace-nowrap`}>{verificationText(r.kycStatus)}</td>
                   <td className={td}><StatusPill status={r.accountStatus ?? "none"} /></td>
-                  <td className={`${td} text-right`}><ViewUser id={r.id} name={r.name} /></td>
+                  <td className={`${td} ${actionCell}`}><ViewUser id={r.id} name={r.name} /></td>
                 </tr>
               ))}
             </tbody>
@@ -159,7 +171,7 @@ export function RecentPayments({ rows }: { rows: AdminPaymentRow[] }) {
                 <th scope="col" className={th}>Pay ID</th>
                 <th scope="col" className={th}>Split</th>
                 <th scope="col" className={th}>Amount</th>
-                <th scope="col" className={`${th} text-right`}>Action</th>
+                <th scope="col" className={`${th} ${actionCell}`}>Action</th>
               </tr>
             </thead>
             <tbody>
@@ -170,7 +182,7 @@ export function RecentPayments({ rows }: { rows: AdminPaymentRow[] }) {
                       <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary-50 text-primary-700">
                         <RefreshIcon size={14} />
                       </span>
-                      <Employee name={r.name} email={r.email} narrow />
+                      <Employee id={r.userId} name={r.name} email={r.email} narrow />
                     </span>
                   </td>
                   <td className={`${td} max-w-24 truncate`} title={r.reference}>{r.reference}</td>
@@ -182,7 +194,7 @@ export function RecentPayments({ rows }: { rows: AdminPaymentRow[] }) {
                     <SignedAmount kobo={BigInt(r.amountKobo)} direction="in" />
                     {r.testMode ? <span className="block text-xs text-gray-700">Test mode</span> : null}
                   </td>
-                  <td className={`${td} text-right`}><ViewUser id={r.userId} name={r.name} /></td>
+                  <td className={`${td} ${actionCell}`}><ViewUser id={r.userId} name={r.name} /></td>
                 </tr>
               ))}
             </tbody>
@@ -193,14 +205,21 @@ export function RecentPayments({ rows }: { rows: AdminPaymentRow[] }) {
   );
 }
 
-const PAGE_SIZE = 10;
-
-/** Figma Manage Users "All Employee" table, ten rows a page. Search and the verified filter run on the server. */
-export function EmployeesTable({ rows, empty }: { rows: AdminUserRow[]; empty: string }) {
-  const [page, setPage] = useState(0);
-  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-  const current = Math.min(page, pages - 1);
-  const shown = rows.slice(current * PAGE_SIZE, current * PAGE_SIZE + PAGE_SIZE);
+/** Search, verification and paging are applied together on the server. */
+export function EmployeesTable({ rows, empty, page, pages, total, query }: {
+  rows: AdminUserRow[];
+  empty: string;
+  page: number;
+  pages: number;
+  total: number;
+  query: string;
+}) {
+  const router = useRouter();
+  function changePage(index: number) {
+    const params = new URLSearchParams(query);
+    params.set("page", String(index + 1));
+    router.push(`/admin/users?${params.toString()}`, { scroll: false });
+  }
   if (rows.length === 0) {
     return (
       <div className={`${table.wrap} p-6`}>
@@ -223,13 +242,13 @@ export function EmployeesTable({ rows, empty }: { rows: AdminUserRow[]; empty: s
               <th scope="col" className={table.th}>Total Amount paid</th>
               <th scope="col" className={table.th}>Pay date</th>
               <th scope="col" className={table.th}>Salary Amount</th>
-              <th scope="col" className={`${table.th} text-right`}>Action</th>
+              <th scope="col" className={`${table.th} ${actionCell}`}>Action</th>
             </tr>
           </thead>
           <tbody>
-            {shown.map((r) => (
+            {rows.map((r) => (
               <tr key={r.id} className={table.tr}>
-                <td className={table.td}><Employee name={r.name} email={r.email} /></td>
+                <td className={table.td}><Employee id={r.id} name={r.name} email={r.email} /></td>
                 <td className={table.td}>{r.country}</td>
                 <td className={`${table.td} whitespace-nowrap`}>{formatDayTime(r.joined)}</td>
                 <td className={table.td}>
@@ -249,8 +268,8 @@ export function EmployeesTable({ rows, empty }: { rows: AdminUserRow[]; empty: s
                 <td className={`${table.td} whitespace-nowrap font-medium`}><Money kobo={r.totalPaidKobo} /></td>
                 <td className={`${table.td} whitespace-nowrap`}>{r.payDay ?? "Not set"}</td>
                 <td className={`${table.td} whitespace-nowrap font-medium`}>{r.lastSalaryKobo ? <Money kobo={r.lastSalaryKobo} /> : "None yet"}</td>
-                <td className={table.td}>
-                  <span className="flex items-center justify-end gap-2">
+                <td className={`${table.td} ${actionCell} max-sm:px-2`}>
+                  <span className="flex flex-col items-center justify-end gap-2 sm:flex-row">
                     {r.eligible ? (
                       <Link
                         href={`/admin/users/${r.id}#test-pay-in`}
@@ -260,9 +279,9 @@ export function EmployeesTable({ rows, empty }: { rows: AdminUserRow[]; empty: s
                         Pay salary
                       </Link>
                     ) : (
-                      <span className="text-right text-xs text-gray-700">
+                      <span className="text-center text-xs text-gray-700 sm:text-right">
                         Not eligible
-                        <span className="block whitespace-nowrap">{r.ineligibleReason}</span>
+                        <span className="block max-sm:w-20 sm:whitespace-nowrap">{r.ineligibleReason}</span>
                       </span>
                     )}
                     <ViewUser id={r.id} name={r.name} />
@@ -275,9 +294,9 @@ export function EmployeesTable({ rows, empty }: { rows: AdminUserRow[]; empty: s
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-sm text-gray-700 sm:px-2">
         <span aria-live="polite">
-          Showing {shown.length} of {rows.length} {rows.length === 1 ? "employee" : "employees"}
+          Showing {rows.length} of {total} {total === 1 ? "employee" : "employees"}
         </span>
-        <Pager page={current} pages={pages} onPage={setPage} />
+        {pages > 1 ? <div className="max-w-full overflow-x-auto"><Pager page={page - 1} pages={pages} onPage={changePage} /></div> : null}
       </div>
     </>
   );

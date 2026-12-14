@@ -7,6 +7,7 @@ import { getDb } from "@/lib/db";
 import { greetingFor } from "@/lib/lagos-time";
 import { RecentPayments, RecentUsers } from "./admin-tables";
 import { toPaymentRow, toUserRow } from "./rows";
+import { VerificationTiles } from "./verification-tiles";
 import { AdminSplitLink } from "./split-link";
 
 export const metadata: Metadata = { title: "Admin · PaySplit" };
@@ -28,7 +29,6 @@ export default async function AdminHome() {
   const meta = (user.user_metadata ?? {}) as { first_name?: unknown };
   const firstName = typeof meta.first_name === "string" && meta.first_name ? meta.first_name : "Admin";
   const g = greetingFor(new Date());
-  const rate = overview.totalUsers === 0 ? 0 : Math.round((overview.verifiedUsers / overview.totalUsers) * 100);
 
   return (
     <>
@@ -46,12 +46,7 @@ export default async function AdminHome() {
           <span>Enrolled employees</span>
           <span className="text-primary-700 underline underline-offset-2">Browse/view all</span>
         </StatTile>
-        <StatTile label="Verified Users" value={overview.verifiedUsers} href="/admin/users?kyc=verified">
-          <span>{rate}% verification rate</span>
-        </StatTile>
-        <StatTile label="Pending Verification" value={overview.pendingReviewUsers} href="/admin/users?kyc=unverified">
-          <span>Pending compliance ID review</span>
-        </StatTile>
+        <VerificationTiles overview={overview} />
         <StatTile label="Total Salary Paid" value={<Money kobo={overview.totalConfirmedSalaryKobo} />}>
           <span>
             Received by {overview.paidUsers} {overview.paidUsers === 1 ? "employee" : "employees"}

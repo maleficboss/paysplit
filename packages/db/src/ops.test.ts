@@ -33,6 +33,7 @@ import {
   confirmRunNow,
   dispatchTransfers,
   getAdminSalaryHistory,
+  getAdminUserPage,
   getExecution,
   getPayinTarget,
   getUserBalances,
@@ -573,6 +574,33 @@ describe("admin test pay-in (FR-32)", () => {
     expect(linked).toMatchObject({ status: "received", salaryPaymentId: outcome.salaryPaymentId });
   });
 
+  it("finds the displayed full name, partial names and email without expanding search wildcards", async () => {
+    const employee = await createUser();
+    await db.update(profiles).set({ firstName: "Ada   Jane", lastName: "Okoro" }).where(eq(profiles.id, employee.userId));
+    for (const q of ["  ADA  jane   okoro  ", "Jane Oko", "Okoro", "Ada Jane"]) {
+      expect((await listUsersForAdmin(db, q)).map((r) => r.id)).toEqual([employee.userId]);
+    }
+    const email = employee.userId.slice(0, 8) + "@example.com";
+    expect((await listUsersForAdmin(db, email.toUpperCase()))[0]?.id).toBe(employee.userId);
+    expect(await listUsersForAdmin(db, "Ada Jane Okoro", "unverified")).toHaveLength(0);
+    expect(await listUsersForAdmin(db, "%")).toHaveLength(0);
+    expect(await listUsersForAdmin(db, "_")).toHaveLength(0);
+  });
+
+  it("counts only employees waiting for review as pending while keeping both groups unverified", async () => {
+    const before = await adminOverview(db);
+    const fresh = await createUser({ kyc: "not_started" });
+    const review = await createUser({ kyc: "not_started" });
+    await db.update(profiles).set({ lastName: "ReviewCheck" }).where(eq(profiles.id, fresh.userId));
+    await db.update(profiles).set({ lastName: "ReviewCheck", kycStatus: "pending_review" }).where(eq(profiles.id, review.userId));
+    const after = await adminOverview(db);
+    expect(after.unverifiedUsers - before.unverifiedUsers).toBe(2);
+    expect(after.pendingReviewUsers - before.pendingReviewUsers).toBe(1);
+    expect((await listUsersForAdmin(db, "ReviewCheck", "pending_review")).map((r) => r.id)).toEqual([review.userId]);
+    expect(await listUsersForAdmin(db, "ReviewCheck", "unverified")).toHaveLength(2);
+    expect(await listUsersForAdmin(db, "ReviewCheck", "verified")).toHaveLength(0);
+  });
+
   it("reports salary totals, per-user amounts and recent payments from confirmed salary only (FR-30)", async () => {
     const before = await adminOverview(db);
     const u = await briefUser();
@@ -828,4 +856,21 @@ describe("audit log", () => {
     expect(text).not.toContain("70123456789");
     void splitAllocations;
   });
+});
+
+it("keeps all matching employees reachable after the first 100 and clamps invalid page numbers", async () => {
+  await client.exec(`
+    insert into auth.users (id, email, raw_user_meta_data)
+    select gen_random_uuid(), 'directory-' || n || '@example.com',
+      '{"first_name":"Directory","last_name":"Example"}'::jsonb
+    from generate_series(1, 101) as n
+  `);
+  const first = await getAdminUserPage(db, "Directory Example", "unverified", -1);
+  const last = await getAdminUserPage(db, "Directory Example", "unverified", 999);
+  expect(first).toMatchObject({ total: 101, page: 1, pages: 11 });
+  expect(first.rows).toHaveLength(10);
+  expect(last.page).toBe(11);
+  expect(last.rows).toHaveLength(1);
+  expect(first.rows.map((r) => r.id)).not.toContain(last.rows[0]!.id);
+  expect((await getAdminUserPage(db, "Directory Example", "pending_review")).total).toBe(0);
 });

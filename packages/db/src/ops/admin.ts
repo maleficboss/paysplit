@@ -2,7 +2,7 @@
  * Admin reads and the admin test pay-in (FR-29, FR-30, FR-32).
  */
 import type { Kobo } from "@paysplit/core";
-import { and, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, ne, or, sql } from "drizzle-orm";
 import type { Db } from "../client";
 import { adminPayins, adminUsers, profiles, salaryAccounts, salaryPayments, splitExecutions, splitRules } from "../schema";
 import { audit, OpError } from "./common";
@@ -64,9 +64,32 @@ export async function adminOverview(db: Db) {
   };
 }
 
-/** Users with their verification and pay-in eligibility (FR-30). `kyc` narrows to verified or not. */
-export async function listUsersForAdmin(db: Db, search?: string, kyc?: "verified" | "unverified") {
-  const term = search?.trim();
+type VerificationFilter = "verified" | "unverified" | "pending_review";
+
+function userFilter(search?: string, kyc?: VerificationFilter) {
+  const term = search?.trim().replace(/\s+/g, " ");
+  const name = sql`regexp_replace(concat_ws(' ', ${profiles.firstName}, ${profiles.lastName}), '[[:space:]]+', ' ', 'g')`;
+  // Literal substring matching also handles email addresses containing % or _.
+  return and(
+    term ? or(sql`strpos(lower(${name}), lower(${term})) > 0`, sql`strpos(lower(${profiles.email}), lower(${term})) > 0`) : undefined,
+    kyc === "verified" ? eq(profiles.kycStatus, "approved") : undefined,
+    kyc === "unverified" ? ne(profiles.kycStatus, "approved") : undefined,
+    kyc === "pending_review" ? eq(profiles.kycStatus, "pending_review") : undefined,
+  );
+}
+
+/** Manage Users searches the whole directory. The overview only needs the most recent rows. */
+export async function getAdminUserPage(db: Db, search?: string, kyc?: VerificationFilter, requestedPage = 1) {
+  const pageSize = 10;
+  const [result] = await db.select({ total: count() }).from(profiles).where(userFilter(search, kyc));
+  const total = result?.total ?? 0;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Number.isSafeInteger(requestedPage) ? Math.min(pages, Math.max(1, requestedPage)) : 1;
+  const rows = await listUsersForAdmin(db, search, kyc, pageSize, (page - 1) * pageSize);
+  return { rows, total, page, pages };
+}
+
+export async function listUsersForAdmin(db: Db, search?: string, kyc?: VerificationFilter, limit = 100, offset = 0) {
   const confirmed = sql`${salaryPayments.userId} = ${profiles.id} and ${salaryPayments.status} = 'confirmed'`;
   const rows = await db
     .select({
@@ -89,16 +112,10 @@ export async function listUsersForAdmin(db: Db, search?: string, kyc?: "verified
     })
     .from(profiles)
     .leftJoin(salaryAccounts, eq(salaryAccounts.userId, profiles.id))
-    .where(
-      and(
-        term
-          ? or(ilike(profiles.email, `%${term}%`), ilike(profiles.firstName, `%${term}%`), ilike(profiles.lastName, `%${term}%`))
-          : undefined,
-        kyc === "verified" ? eq(profiles.kycStatus, "approved") : kyc === "unverified" ? ne(profiles.kycStatus, "approved") : undefined,
-      ),
-    )
-    .orderBy(desc(profiles.createdAt))
-    .limit(100);
+    .where(userFilter(search, kyc))
+    .orderBy(desc(profiles.createdAt), desc(profiles.id))
+    .limit(limit)
+    .offset(offset);
   return rows.map(({ customerCode, ...r }) => {
     const route = payinRouteFor(r.kycStatus, r.accountStatus ? { status: r.accountStatus, providerCustomerCode: customerCode } : null);
     return {
