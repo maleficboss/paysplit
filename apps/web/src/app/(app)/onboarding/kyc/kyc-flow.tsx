@@ -194,6 +194,41 @@ function IdentityStep({ state, onDone }: { state: KycState; onDone: (s: KycState
 
 type Account = { status: string; accountNumber: string | null; bankName: string | null; failureReason: string | null } | null;
 
+/**
+ * A courtesy check before upload: refuses a photo that is almost black or one
+ * flat colour, as from a covered camera. It runs in the browser only, so it is
+ * not a security control: the liveness and face-match checks on the server
+ * decide. It matters most in Dojah's sandbox, which approves any image.
+ */
+async function looksBlank(dataUrl: string): Promise<boolean> {
+  const img = new Image();
+  img.src = dataUrl;
+  try {
+    await img.decode();
+  } catch {
+    return false;
+  }
+  const size = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return false;
+  ctx.drawImage(img, 0, 0, size, size);
+  const { data } = ctx.getImageData(0, 0, size, size);
+  let sum = 0;
+  let sumOfSquares = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const luma = 0.299 * (data[i] ?? 0) + 0.587 * (data[i + 1] ?? 0) + 0.114 * (data[i + 2] ?? 0);
+    sum += luma;
+    sumOfSquares += luma * luma;
+  }
+  const pixels = size * size;
+  const mean = sum / pixels;
+  const spread = Math.sqrt(Math.max(0, sumOfSquares / pixels - mean * mean));
+  return mean < 20 || spread < 8;
+}
+
 function LivenessStep({ state, onDone }: { state: KycState; onDone: (s: KycState, account: Account) => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -241,8 +276,12 @@ function LivenessStep({ state, onDone }: { state: KycState; onDone: (s: KycState
 
   async function submit() {
     if (!photo) return;
-    setBusy(true);
     setError(null);
+    if (await looksBlank(photo)) {
+      setPhoto(null);
+      return setError("We can't see you. Uncover your camera, face it in good light and try again.");
+    }
+    setBusy(true);
     const result = await api<{ kyc: KycState; salaryAccount: Account }>("/kyc/liveness", { body: { selfie: photo } });
     setBusy(false);
     if (!result.ok) return setError(result.error.message);
