@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
   const code = searchParams.get("code");
   const tokenHash = searchParams.get("token_hash");
   const type = searchParams.get("type") as EmailOtpType | null;
-  const fallbackNext = type === "recovery" ? "/reset-password" : "/onboarding/profile";
+  const fallbackNext = type === "recovery" ? "/reset-password" : "/welcome";
   const next = safeNextPath(searchParams.get("next"), fallbackNext);
 
   const fail = (reason: string) => NextResponse.redirect(new URL(`/sign-in?error=${reason}`, request.url));

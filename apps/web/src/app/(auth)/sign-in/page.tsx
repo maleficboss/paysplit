@@ -21,13 +21,13 @@ export default async function SignInPage(props: PageProps<"/sign-in">) {
   const next = safeNextPath(one("next"));
 
   return (
-    <div className="flex flex-col gap-6">
-      <AuthHeader title="Welcome back!">Please enter your details to log in to your account.</AuthHeader>
+    <div className="flex flex-col gap-5">
+      <AuthHeader title="Welcome back!">Please enter your details, to log in to your account</AuthHeader>
       {error && LINK_ERRORS[error] ? <Notice tone="error">{LINK_ERRORS[error]}</Notice> : null}
       {one("signed_out") ? <Notice tone="info">You have signed out.</Notice> : null}
       {one("reset") ? <Notice tone="success">Your password was updated. Sign in with your new password.</Notice> : null}
       <SignInForm next={next} />
-      <p className="-mt-2 text-center text-sm text-gray-800">
+      <p className="-mt-2 text-center text-base text-gray-700">
         Don&apos;t have an account?{" "}
         <Link href="/sign-up" className={authLink}>
           Create One

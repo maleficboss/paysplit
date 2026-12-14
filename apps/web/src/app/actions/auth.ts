@@ -52,7 +52,7 @@ export async function signUp(_prev: FormState, formData: FormData): Promise<Form
     email,
     password,
     options: {
-      emailRedirectTo: await confirmUrl("/onboarding/profile"),
+      emailRedirectTo: await confirmUrl("/welcome"),
       data: { first_name: firstName, last_name: lastName },
     },
   });
@@ -83,7 +83,7 @@ export async function verifyEmailCode(_prev: FormState, formData: FormData): Pro
     return { status: "error", fieldErrors: { code: [message] } };
   }
   await clearPendingEmail();
-  redirect("/onboarding/profile");
+  redirect("/welcome");
 }
 
 export async function resendVerification(): Promise<FormState> {
@@ -93,7 +93,7 @@ export async function resendVerification(): Promise<FormState> {
   const { error } = await supabase.auth.resend({
     type: "signup",
     email,
-    options: { emailRedirectTo: await confirmUrl("/onboarding/profile") },
+    options: { emailRedirectTo: await confirmUrl("/welcome") },
   });
   if (error) return { status: "error", message: authErrorMessage(error, "We couldn't send another email. Please try again.") };
   return { status: "success", message: "We sent a new email. It can take a minute to arrive. You can ask again in 60 seconds." };

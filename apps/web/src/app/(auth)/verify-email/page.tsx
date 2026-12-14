@@ -4,7 +4,7 @@ import { AuthHeader } from "@/components/auth-ui";
 import { Notice } from "@/components/form";
 import { buttonClass } from "@/components/ui";
 import { getPendingEmail, maskEmail } from "@/lib/auth";
-import { ResendForm, VerifyCodeForm } from "./verify-email-forms";
+import { VerifyCodeForm } from "./verify-email-forms";
 
 export const metadata: Metadata = { title: "Verify your email · PaySplit" };
 
@@ -28,14 +28,10 @@ export default async function VerifyEmailPage(props: PageProps<"/verify-email">)
   return (
     <div className="flex flex-col gap-6">
       <AuthHeader title="Please check your email">
-        We sent a verification link to <strong className="text-gray-850">{maskEmail(email)}</strong>. Open it in this browser to continue. If the email shows a code instead, enter it below.
+        Open the link or enter the code sent to <strong className="text-gray-850">{maskEmail(email)}</strong>.
       </AuthHeader>
       {params.reason === "unverified" ? <Notice tone="info">Verify your email address to finish signing in.</Notice> : null}
       <VerifyCodeForm />
-      <div className="flex flex-col gap-2 border-t border-gray-150 pt-4">
-        <p className="text-sm text-gray-700">No email after a few minutes? Check your spam folder, or send another.</p>
-        <ResendForm />
-      </div>
     </div>
   );
 }

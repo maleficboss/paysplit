@@ -32,11 +32,14 @@ const personName = (label: string) =>
     .max(60, `Your ${label} must be 60 characters or fewer.`)
     .regex(/^\p{L}[\p{L}\p{M}' .-]*$/u, `Your ${label} can only use letters, spaces, hyphens and apostrophes.`);
 
-export const signUpSchema = z
+export const registrationDetails = z
   .object({
     firstName: personName("first name"),
     lastName: personName("last name"),
     email,
+  });
+
+export const signUpSchema = registrationDetails.extend({
     password,
     confirmPassword: z.string().min(1, "Confirm your password."),
   })
