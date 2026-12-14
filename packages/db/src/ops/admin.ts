@@ -210,3 +210,46 @@ export async function listRecentSalaryPayments(db: Db, limit = 20) {
     .orderBy(desc(salaryPayments.paidAt), desc(salaryPayments.id))
     .limit(Math.min(Math.max(limit, 1), 100));
 }
+
+/** Cancel an awaiting admin pay-in and record the administrator responsible. */
+export async function cancelAdminPayin(
+  db: Db,
+  adminUserId: string,
+  payinId: string,
+) {
+  return db.transaction(async (tx) => {
+    const [payin] = await tx
+      .update(adminPayins)
+      .set({
+        status: "cancelled",
+        cancelledAt: new Date(),
+      })
+      .where(
+        and(
+          eq(adminPayins.id, payinId),
+          eq(adminPayins.status, "awaiting_payment"),
+        ),
+      )
+      .returning();
+
+    if (!payin) {
+      throw new OpError(
+        "conflict",
+        "This pay-in is no longer awaiting payment.",
+      );
+    }
+
+    await audit(
+      tx,
+      { type: "admin", id: adminUserId },
+      "admin.payin_cancelled",
+      { type: "admin_payin", id: payin.id },
+      {
+        userId: payin.userId,
+        amountKobo: payin.amountKobo.toString(),
+      },
+    );
+
+    return payin;
+  });
+}

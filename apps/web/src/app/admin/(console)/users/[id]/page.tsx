@@ -10,6 +10,7 @@ import { getDb } from "@/lib/db";
 import { DEMO_BANK } from "@/lib/providers";
 import { countryName, fullName, payDayLabel } from "../../rows";
 import { PayinForm } from "./payin-form";
+import { CancelPayin } from "./cancel-payin";
 
 export const metadata: Metadata = { title: "User · PaySplit Admin" };
 
@@ -116,6 +117,7 @@ export default async function AdminUserPage(props: PageProps<"/admin/users/[id]"
                 <li>Paystack sends charge.success to PaySplit. The split appears below once it is processed.</li>
               </ol>
               )}
+              <CancelPayin key={open.payin.id} payinId={open.payin.id} />
               <AutoRefresh label="Waiting for the payment." />
               <PayinForm userId={id} route={target.route ?? "demo_bank"} />
             </div>

@@ -27,6 +27,7 @@ import { getBalances } from "./ledger-store";
 import {
   activateRule,
   adminOverview,
+  cancelAdminPayin,
   createAdminPayin,
   createRule,
   confirmRunNow,
@@ -625,7 +626,12 @@ describe("admin test pay-in (FR-32)", () => {
     expect((await listUsersForAdmin(db)).find((r) => r.id === u.userId)).toMatchObject({ eligible: true, payinRoute: "test_checkout" });
 
     const payin = await createAdminPayin(db, admin.userId, { userId: u.userId, amountKobo: NGN("600,000") });
-    const outcome = await processPaymentEvent(db, checkoutSalary(u.customerCode));
+    const outcome = await processPaymentEvent(
+      db,
+      checkoutSalary(u.customerCode, "600,000", {
+        providerReference: "paysplit-payin-" + payin.id,
+      }),
+    );
     expect(outcome.status).toBe("processed");
     expect(outcome.executionId).toBeDefined();
     expect(outcome.transferIds).toHaveLength(2);
@@ -633,6 +639,123 @@ describe("admin test pay-in (FR-32)", () => {
     expect(linked).toMatchObject({ status: "received", salaryPaymentId: outcome.salaryPaymentId });
     const run = await getExecution(db, outcome.executionId!, u.userId);
     expect(run?.execution.totalAllocatedKobo).toBe(NGN("410,000"));
+  });
+
+
+  it("cancels an awaiting pay-in and records the administrator", async () => {
+    const u = await userWithoutDedicatedAccount();
+    const admin = await createUser();
+    await db.insert(adminUsers).values({ userId: admin.userId });
+
+    const payin = await createAdminPayin(db, admin.userId, {
+      userId: u.userId,
+      amountKobo: NGN("600,000"),
+    });
+
+    const cancelled = await cancelAdminPayin(
+      db, admin.userId, payin.id,
+    );
+
+    expect(cancelled.status).toBe("cancelled");
+    expect(cancelled.cancelledAt).toBeInstanceOf(Date);
+    expect(cancelled.salaryPaymentId).toBeNull();
+
+    const events = await db
+      .select()
+      .from(schema.auditEvents)
+      .where(eq(schema.auditEvents.subjectId, payin.id));
+
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          actorType: "admin",
+          actorId: admin.userId,
+          action: "admin.payin_cancelled",
+        }),
+      ]),
+    );
+  });
+
+  it("rejects a second cancellation", async () => {
+    const u = await userWithoutDedicatedAccount();
+    const admin = await createUser();
+    await db.insert(adminUsers).values({ userId: admin.userId });
+
+    const payin = await createAdminPayin(db, admin.userId, {
+      userId: u.userId,
+      amountKobo: NGN("600,000"),
+    });
+
+    await cancelAdminPayin(db, admin.userId, payin.id);
+
+    await expectOpError(
+      cancelAdminPayin(db, admin.userId, payin.id),
+      "conflict",
+    );
+  });
+
+  it("refuses to cancel a received salary", async () => {
+    const u = await userWithoutDedicatedAccount();
+    const admin = await createUser();
+    await db.insert(adminUsers).values({ userId: admin.userId });
+
+    const payin = await createAdminPayin(db, admin.userId, {
+      userId: u.userId,
+      amountKobo: NGN("600,000"),
+    });
+
+    const outcome = await processPaymentEvent(
+      db,
+      checkoutSalary(u.customerCode, "600,000", {
+        providerReference: "paysplit-payin-" + payin.id,
+      }),
+    );
+
+    expect(outcome.status).toBe("processed");
+
+    await expectOpError(
+      cancelAdminPayin(db, admin.userId, payin.id),
+      "conflict",
+    );
+  });
+
+  it("ignores a cancelled checkout even when a new request exists", async () => {
+    const u = await userWithoutDedicatedAccount();
+    const admin = await createUser();
+    await db.insert(adminUsers).values({ userId: admin.userId });
+
+    const input = {
+      userId: u.userId,
+      amountKobo: NGN("600,000"),
+    };
+
+    const old = await createAdminPayin(db, admin.userId, input);
+    await cancelAdminPayin(db, admin.userId, old.id);
+
+    const current = await createAdminPayin(db, admin.userId, input);
+
+    const outcome = await processPaymentEvent(
+      db,
+      checkoutSalary(u.customerCode, "600,000", {
+        providerReference: "paysplit-payin-" + old.id,
+      }),
+    );
+
+    expect(outcome.status).toBe("ignored");
+
+    const [pending] = await db
+      .select()
+      .from(adminPayins)
+      .where(eq(adminPayins.id, current.id));
+
+    expect(pending?.status).toBe("awaiting_payment");
+
+    const payments = await db
+      .select()
+      .from(salaryPayments)
+      .where(eq(salaryPayments.userId, u.userId));
+
+    expect(payments).toHaveLength(0);
   });
 
   it("ignores a checkout payment that no admin asked for", async () => {
