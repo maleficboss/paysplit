@@ -2,7 +2,7 @@
  * Admin reads and the admin test pay-in (FR-29, FR-30, FR-32).
  */
 import type { Kobo } from "@paysplit/core";
-import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
 import type { Db } from "../client";
 import { adminPayins, adminUsers, profiles, salaryAccounts, salaryPayments, splitExecutions, splitRules } from "../schema";
 import { audit, OpError } from "./common";
@@ -18,12 +18,14 @@ export async function adminOverview(db: Db) {
     .select({
       total: sql<number>`count(*)::int`,
       verified: sql<number>`count(*) filter (where ${profiles.kycStatus} = 'approved')::int`,
+      pendingReview: sql<number>`count(*) filter (where ${profiles.kycStatus} = 'pending_review')::int`,
     })
     .from(profiles);
   const [salary] = await db
     .select({
       total: sql<string>`coalesce(sum(${salaryPayments.amountKobo}), 0)::text`,
       test: sql<string>`coalesce(sum(${salaryPayments.amountKobo}) filter (where not ${salaryPayments.livemode}), 0)::text`,
+      paidUsers: sql<number>`count(distinct ${salaryPayments.userId})::int`,
     })
     .from(salaryPayments)
     .where(eq(salaryPayments.status, "confirmed"));
@@ -33,36 +35,53 @@ export async function adminOverview(db: Db) {
     totalUsers: total,
     verifiedUsers: verified,
     unverifiedUsers: total - verified,
+    /** Waiting for a compliance reviewer after the liveness attempts ran out. */
+    pendingReviewUsers: users?.pendingReview ?? 0,
+    /** Users with at least one confirmed salary payment. */
+    paidUsers: salary?.paidUsers ?? 0,
     totalConfirmedSalaryKobo: BigInt(salary?.total ?? "0"),
     testModeSalaryKobo: BigInt(salary?.test ?? "0"),
   };
 }
 
-/** Users with their verification and pay-in eligibility (FR-30). */
-export async function listUsersForAdmin(db: Db, search?: string) {
+/** Users with their verification and pay-in eligibility (FR-30). `kyc` narrows to verified or not. */
+export async function listUsersForAdmin(db: Db, search?: string, kyc?: "verified" | "unverified") {
   const term = search?.trim();
+  const confirmed = sql`${salaryPayments.userId} = ${profiles.id} and ${salaryPayments.status} = 'confirmed'`;
   const rows = await db
     .select({
       id: profiles.id,
       email: profiles.email,
       firstName: profiles.firstName,
       lastName: profiles.lastName,
+      country: profiles.country,
       kycStatus: profiles.kycStatus,
+      expectedSalaryDay: profiles.expectedSalaryDay,
       createdAt: profiles.createdAt,
       accountStatus: salaryAccounts.status,
       accountNumber: salaryAccounts.accountNumber,
+      bankName: salaryAccounts.bankName,
+      /** Confirmed salary received, all time, in kobo. */
+      totalPaidKobo: sql<string>`(select coalesce(sum(${salaryPayments.amountKobo}), 0)::text from ${salaryPayments} where ${confirmed})`,
+      /** The latest confirmed salary, in kobo, or null before the first one. */
+      lastSalaryKobo: sql<string | null>`(select ${salaryPayments.amountKobo}::text from ${salaryPayments} where ${confirmed} order by ${salaryPayments.paidAt} desc limit 1)`,
     })
     .from(profiles)
     .leftJoin(salaryAccounts, eq(salaryAccounts.userId, profiles.id))
     .where(
-      term
-        ? or(ilike(profiles.email, `%${term}%`), ilike(profiles.firstName, `%${term}%`), ilike(profiles.lastName, `%${term}%`))
-        : undefined,
+      and(
+        term
+          ? or(ilike(profiles.email, `%${term}%`), ilike(profiles.firstName, `%${term}%`), ilike(profiles.lastName, `%${term}%`))
+          : undefined,
+        kyc === "verified" ? eq(profiles.kycStatus, "approved") : kyc === "unverified" ? ne(profiles.kycStatus, "approved") : undefined,
+      ),
     )
     .orderBy(desc(profiles.createdAt))
     .limit(100);
   return rows.map((r) => ({
     ...r,
+    totalPaidKobo: BigInt(r.totalPaidKobo),
+    lastSalaryKobo: r.lastSalaryKobo === null ? null : BigInt(r.lastSalaryKobo),
     eligible: r.kycStatus === "approved" && r.accountStatus === "active",
     ineligibleReason:
       r.kycStatus !== "approved" ? "Identity not verified" : r.accountStatus !== "active" ? "No active salary account" : null,
@@ -147,4 +166,20 @@ export async function listUserSalaryForAdmin(db: Db, userId: string) {
     .where(eq(salaryPayments.userId, userId))
     .orderBy(desc(salaryPayments.paidAt))
     .limit(50);
+}
+
+/** Latest confirmed salary payments across all users, with who received them and their split (FR-30). */
+export async function listRecentSalaryPayments(db: Db, limit = 20) {
+  return db
+    .select({
+      payment: salaryPayments,
+      user: { id: profiles.id, firstName: profiles.firstName, lastName: profiles.lastName, email: profiles.email },
+      executionStatus: splitExecutions.status,
+    })
+    .from(salaryPayments)
+    .innerJoin(profiles, eq(profiles.id, salaryPayments.userId))
+    .leftJoin(splitExecutions, eq(splitExecutions.salaryPaymentId, salaryPayments.id))
+    .where(eq(salaryPayments.status, "confirmed"))
+    .orderBy(desc(salaryPayments.paidAt), desc(salaryPayments.id))
+    .limit(Math.min(Math.max(limit, 1), 100));
 }

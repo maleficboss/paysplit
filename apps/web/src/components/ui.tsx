@@ -64,7 +64,7 @@ export function Panel({
 }) {
   const headingId = id ?? `panel-${typeof title === "string" ? title.toLowerCase().replace(/[^a-z0-9]+/g, "-") : "section"}`;
   return (
-    <section aria-labelledby={headingId} className={`flex flex-col gap-3 rounded-2xl border border-gray-100 bg-offwhite-100 p-3 sm:p-4 ${className}`}>
+    <section aria-labelledby={headingId} className={`flex min-w-0 flex-col gap-3 rounded-2xl border border-gray-100 bg-offwhite-100 p-3 sm:p-4 ${className}`}>
       <div className="flex flex-wrap items-center justify-between gap-3 px-1 sm:px-2">
         <h2 id={headingId} className="text-lg font-medium text-gray-850">
           {title}

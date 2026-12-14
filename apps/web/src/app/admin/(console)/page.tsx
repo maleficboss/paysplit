@@ -1,86 +1,104 @@
-import { adminOverview, listAdminPayins, listUsersForAdmin } from "@paysplit/db";
+import { adminOverview, listAdminPayins, listRecentSalaryPayments, listUsersForAdmin } from "@paysplit/db";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Card, EmptyState, Money, StatusPill, formatDate, inputClass, buttonClass } from "@/components/ui";
+import { EmptyState, Money, Panel, StatTile, StatusPill, formatDayTime, linkClass, table } from "@/components/ui";
 import { requireAdmin } from "@/lib/admin";
 import { getDb } from "@/lib/db";
+import { greetingFor } from "@/lib/lagos-time";
+import { RecentPayments, RecentUsers } from "./admin-tables";
+import { toPaymentRow, toUserRow } from "./rows";
 
 export const metadata: Metadata = { title: "Admin · PaySplit" };
 
-/** FR-30 overview and user list with pay-in eligibility; FR-32 run history. Interim layout. */
-export default async function AdminHome(props: PageProps<"/admin">) {
-  await requireAdmin("/admin");
-  const params = await props.searchParams;
-  const q = typeof params.q === "string" ? params.q.slice(0, 80) : "";
+/**
+ * FR-30 overview as the Figma "Admin Overview" frame: user and salary totals,
+ * recent users and recent salary payments. FR-32 admin test pay-ins stay
+ * listed underneath. Totals count confirmed salary only.
+ */
+export default async function AdminHome() {
+  const user = await requireAdmin("/admin");
   const db = getDb();
-  const [overview, users, runs] = await Promise.all([adminOverview(db), listUsersForAdmin(db, q), listAdminPayins(db)]);
+  const [overview, users, payments, runs] = await Promise.all([
+    adminOverview(db),
+    listUsersForAdmin(db),
+    listRecentSalaryPayments(db, 50),
+    listAdminPayins(db),
+  ]);
+  const meta = (user.user_metadata ?? {}) as { first_name?: unknown };
+  const firstName = typeof meta.first_name === "string" && meta.first_name ? meta.first_name : "Admin";
+  const g = greetingFor(new Date());
+  const rate = overview.totalUsers === 0 ? 0 : Math.round((overview.verifiedUsers / overview.totalUsers) * 100);
 
   return (
     <>
-      <h1 className="text-2xl font-bold text-gray-850">Overview</h1>
-      <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        {[
-          ["Registered users", String(overview.totalUsers)],
-          ["Verified", String(overview.verifiedUsers)],
-          ["Unverified", String(overview.unverifiedUsers)],
-        ].map(([label, value]) => (
-          <div key={label} className="rounded-modal bg-surface p-5 shadow-xl">
-            <dt className="text-sm text-gray-700">{label}</dt>
-            <dd className="text-2xl font-bold">{value}</dd>
-          </div>
-        ))}
-        <div className="rounded-modal bg-surface p-5 shadow-xl">
-          <dt className="text-sm text-gray-700">Confirmed salary received</dt>
-          <dd className="text-2xl font-bold">
-            <Money kobo={overview.totalConfirmedSalaryKobo} />
-          </dd>
-          {overview.testModeSalaryKobo > 0n ? (
-            <dd className="text-xs text-gray-700">
-              of which test mode: <Money kobo={overview.testModeSalaryKobo} />
-            </dd>
-          ) : null}
-        </div>
-      </dl>
+      <header className="flex flex-col gap-2 pt-2">
+        <h1 className="text-3xl font-normal tracking-tight text-gray-850 sm:text-[2.5rem]">
+          {g.greeting}, {firstName}!
+        </h1>
+        <p className="text-lg text-gray-700">
+          <span className="font-medium text-gray-850">{g.weekday},</span> {g.date}
+        </p>
+      </header>
 
-      <Card title="Users">
-        <form className="flex gap-2" role="search">
-          <label htmlFor="admin-search" className="sr-only">Search users by name or email</label>
-          <input id="admin-search" name="q" defaultValue={q} placeholder="Search by name or email" className={inputClass} />
-          <button type="submit" className={buttonClass.secondary}>Search</button>
-        </form>
-        {users.length === 0 ? (
-          <EmptyState title="No users found" />
+      <section aria-label="Totals" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatTile label="Total Users" value={overview.totalUsers} href="/admin/users">
+          <span>Enrolled employees</span>
+          <span className="text-primary-700 underline underline-offset-2">Browse/view all</span>
+        </StatTile>
+        <StatTile label="Verified Users" value={overview.verifiedUsers} href="/admin/users?kyc=verified">
+          <span>{rate}% verification rate</span>
+        </StatTile>
+        <StatTile label="Pending Verification" value={overview.pendingReviewUsers} href="/admin/users?kyc=unverified">
+          <span>Pending compliance ID review</span>
+        </StatTile>
+        <StatTile label="Total Salary Paid" value={<Money kobo={overview.totalConfirmedSalaryKobo} />}>
+          <span>
+            Received by {overview.paidUsers} {overview.paidUsers === 1 ? "employee" : "employees"}
+            {overview.testModeSalaryKobo > 0n ? (
+              <span className="block text-xs">
+                Test mode: <Money kobo={overview.testModeSalaryKobo} />
+              </span>
+            ) : null}
+          </span>
+        </StatTile>
+      </section>
+
+      <div className="grid grid-cols-1 gap-4 rounded-3xl border border-gray-100 bg-white p-2 sm:p-3 xl:grid-cols-2">
+        <RecentUsers rows={users.map(toUserRow)} />
+        <RecentPayments rows={payments.map(toPaymentRow)} />
+      </div>
+
+      <Panel title="Admin test pay-ins">
+        {runs.length === 0 ? (
+          <div className={`${table.wrap} p-6`}>
+            <EmptyState title="No test pay-ins yet">Open a verified user and choose Pay salary to send one.</EmptyState>
+          </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-left text-sm">
-              <caption className="sr-only">Registered users</caption>
-              <thead className="text-gray-700">
+          <div className={table.wrap}>
+            <table className={`${table.table} min-w-[760px]`}>
+              <caption className="sr-only">Admin test pay-ins, newest first</caption>
+              <thead>
                 <tr>
-                  <th scope="col" className="py-2 pr-3">User</th>
-                  <th scope="col" className="py-2 pr-3">Verification</th>
-                  <th scope="col" className="py-2 pr-3">Salary account</th>
-                  <th scope="col" className="py-2">Test pay-in</th>
+                  <th scope="col" className={table.th}>Requested</th>
+                  <th scope="col" className={table.th}>Submitted</th>
+                  <th scope="col" className={table.th}>Confirmed</th>
+                  <th scope="col" className={table.th}>By</th>
+                  <th scope="col" className={table.th}>Pay-in</th>
+                  <th scope="col" className={table.th}>Split</th>
+                  <th scope="col" className={`${table.th} text-right`}>Action</th>
                 </tr>
               </thead>
               <tbody>
-                {users.map((u) => (
-                  <tr key={u.id} className="border-t border-gray-150">
-                    <td className="py-3 pr-3">
-                      <span className="font-semibold">{`${u.firstName} ${u.lastName}`.trim() || "No name"}</span>
-                      <span className="block text-xs text-gray-700">{u.email}</span>
-                    </td>
-                    <td className="py-3 pr-3"><StatusPill status={u.kycStatus} /></td>
-                    <td className="py-3 pr-3"><StatusPill status={u.accountStatus ?? "none"} /></td>
-                    <td className="py-3">
-                      {u.eligible ? (
-                        <Link href={`/admin/users/${u.id}`} className="font-semibold text-primary-700 underline-offset-2 hover:underline">
-                          Open and pay in
-                        </Link>
-                      ) : (
-                        <span className="text-gray-700">
-                          <Link href={`/admin/users/${u.id}`} className="underline-offset-2 hover:underline">View</Link> · Not eligible: {u.ineligibleReason}
-                        </span>
-                      )}
+                {runs.map(({ payin, payment, execution, admin }) => (
+                  <tr key={payin.id} className={table.tr}>
+                    <td className={`${table.td} whitespace-nowrap`}>{formatDayTime(payin.createdAt)}</td>
+                    <td className={`${table.td} whitespace-nowrap`}><Money kobo={payin.amountKobo} /></td>
+                    <td className={`${table.td} whitespace-nowrap`}>{payment ? <Money kobo={payment.amountKobo} /> : "Not yet"}</td>
+                    <td className={table.td}>{admin?.firstName || "Admin"}</td>
+                    <td className={table.td}><StatusPill status={payin.status} /></td>
+                    <td className={table.td}>{execution ? <StatusPill status={execution.status} /> : <span className="text-gray-700">None yet</span>}</td>
+                    <td className={`${table.td} text-right`}>
+                      <Link href={`/admin/users/${payin.userId}`} className={linkClass}>Open user</Link>
                     </td>
                   </tr>
                 ))}
@@ -88,29 +106,7 @@ export default async function AdminHome(props: PageProps<"/admin">) {
             </table>
           </div>
         )}
-      </Card>
-
-      <Card title="Admin test pay-ins">
-        {runs.length === 0 ? (
-          <EmptyState title="No test pay-ins yet">Open a verified user to send one.</EmptyState>
-        ) : (
-          <ul className="flex flex-col gap-2 text-sm">
-            {runs.map(({ payin, payment, execution, admin }) => (
-              <li key={payin.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-150 py-2">
-                <span>
-                  {formatDate(payin.createdAt)} · <Money kobo={payin.amountKobo} /> submitted
-                  {payment ? <> · <Money kobo={payment.amountKobo} /> confirmed</> : null} · by {admin?.firstName ?? "admin"}
-                </span>
-                <span className="flex items-center gap-2">
-                  <StatusPill status={payin.status} />
-                  {execution ? <StatusPill status={execution.status} /> : null}
-                  <Link href={`/admin/users/${payin.userId}`} className="font-semibold text-primary-700 underline-offset-2 hover:underline">Open</Link>
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+      </Panel>
     </>
   );
 }

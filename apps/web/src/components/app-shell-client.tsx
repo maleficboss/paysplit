@@ -9,13 +9,13 @@ import { CopyButton } from "@/components/copy-button";
 import type { NavAccount } from "@/lib/auth";
 
 /** Section links; the current one gets the Figma blue underline and aria-current. */
-export function NavLinks({ items, className }: { items: readonly { href: string; label: string }[]; className: string }) {
+export function NavLinks({ items, className }: { items: readonly { href: string; label: string; exact?: boolean }[]; className: string }) {
   const pathname = usePathname();
   return (
     <nav aria-label="Main" className={className}>
       <ul className="flex h-full items-stretch gap-1">
         {items.map((item) => {
-          const current = pathname === item.href || pathname.startsWith(`${item.href}/`);
+          const current = pathname === item.href || (!item.exact && pathname.startsWith(`${item.href}/`));
           return (
             <li key={item.href} className="flex">
               <Link

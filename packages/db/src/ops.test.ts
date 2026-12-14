@@ -26,6 +26,7 @@ import type { Db } from "./client";
 import { getBalances } from "./ledger-store";
 import {
   activateRule,
+  adminOverview,
   createAdminPayin,
   createRule,
   confirmRunNow,
@@ -33,6 +34,8 @@ import {
   getExecution,
   getUserBalances,
   listAllocationActivity,
+  listRecentSalaryPayments,
+  listUsersForAdmin,
   OpError,
   pauseRule,
   previewRunNow,
@@ -562,6 +565,36 @@ describe("admin test pay-in (FR-32)", () => {
     const outcome = await processPaymentEvent(db, salaryEvent(u.accountNumber));
     const [linked] = await db.select().from(adminPayins).where(eq(adminPayins.id, payin.id));
     expect(linked).toMatchObject({ status: "received", salaryPaymentId: outcome.salaryPaymentId });
+  });
+
+  it("reports salary totals, per-user amounts and recent payments from confirmed salary only (FR-30)", async () => {
+    const before = await adminOverview(db);
+    const u = await briefUser();
+    const unverified = await createUser({ kyc: "not_started" });
+    await db.update(profiles).set({ kycStatus: "pending_review" }).where(eq(profiles.id, unverified.userId));
+    // Later than every other test's payment, so they are the two most recent.
+    await processPaymentEvent(db, salaryEvent(u.accountNumber, "600,000", { paidAt: new Date("2027-01-05T09:00:00Z") }));
+    await processPaymentEvent(db, salaryEvent(u.accountNumber, "250,000", { paidAt: new Date("2027-01-06T09:00:00Z") }));
+
+    const after = await adminOverview(db);
+    expect(after.totalUsers - before.totalUsers).toBe(2);
+    expect(after.verifiedUsers - before.verifiedUsers).toBe(1);
+    expect(after.pendingReviewUsers - before.pendingReviewUsers).toBe(1);
+    expect(after.paidUsers - before.paidUsers).toBe(1);
+    expect(after.totalConfirmedSalaryKobo - before.totalConfirmedSalaryKobo).toBe(NGN("850,000"));
+
+    const all = await listUsersForAdmin(db);
+    const row = all.find((r) => r.id === u.userId)!;
+    expect(row).toMatchObject({ totalPaidKobo: NGN("850,000"), lastSalaryKobo: NGN("250,000"), eligible: true, bankName: "Test Bank", country: "NG" });
+    expect(all.find((r) => r.id === unverified.userId)).toMatchObject({ totalPaidKobo: 0n, lastSalaryKobo: null, eligible: false });
+    expect((await listUsersForAdmin(db, undefined, "verified")).some((r) => r.id === unverified.userId)).toBe(false);
+    expect((await listUsersForAdmin(db, undefined, "unverified")).map((r) => r.id)).toContain(unverified.userId);
+
+    const recent = await listRecentSalaryPayments(db, 2);
+    expect(recent.map((r) => [r.user.id, r.payment.amountKobo])).toEqual([
+      [u.userId, NGN("250,000")],
+      [u.userId, NGN("600,000")],
+    ]);
   });
 
   it("refuses a pay-in for an unverified user", async () => {

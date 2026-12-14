@@ -1,22 +1,23 @@
 import { formatNaira, formatPercent } from "@paysplit/core";
 import { getExecution, getPayinTarget, listAdminPayins, listUserSalaryForAdmin } from "@paysplit/db";
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { SplitBreakdown } from "@/components/split-breakdown";
-import { Card, EmptyState, Money, StatusPill, formatDate } from "@/components/ui";
+import { EmptyState, Money, PageHeader, Panel, StatTile, StatusPill, formatDay, formatDayTime, table } from "@/components/ui";
 import { requireAdmin } from "@/lib/admin";
 import { getDb } from "@/lib/db";
 import { DEMO_BANK } from "@/lib/providers";
+import { countryName, fullName, payDayLabel } from "../../rows";
 import { PayinForm } from "./payin-form";
 
 export const metadata: Metadata = { title: "User · PaySplit Admin" };
 
 /**
- * FR-30, FR-32: a user's verification, salary account and active rules, the
- * test pay-in, and the resulting split breakdown. Nothing is shown as
- * received or split until Paystack's webhook has been processed.
+ * FR-30, FR-32 as the Figma "Manage Users › user" frame: profile header,
+ * totals, then the test pay-in, active rules, the latest split and salary
+ * history. Nothing is shown as received or split until Paystack's webhook
+ * has been processed.
  */
 export default async function AdminUserPage(props: PageProps<"/admin/users/[id]">) {
   const { id } = await props.params;
@@ -30,107 +31,212 @@ export default async function AdminUserPage(props: PageProps<"/admin/users/[id]"
   const latestRun = payins.find((p) => p.execution)?.execution;
   const run = latestRun ? await getExecution(db, latestRun.id) : null;
   const { profile, account } = target;
+  const name = fullName(profile);
+  const confirmed = salary.filter((s) => s.payment.status === "confirmed");
+  const receivedKobo = confirmed.reduce((sum, s) => sum + s.payment.amountKobo, 0n);
+  const fixedKobo = target.activeRules.reduce((sum, r) => sum + (r.method === "fixed" ? (r.amountKobo ?? 0n) : 0n), 0n);
+  const percentBps = target.activeRules.reduce((sum, r) => sum + (r.method === "percentage" ? (r.percentBps ?? 0) : 0), 0);
 
   return (
     <>
-      <Link href="/admin" className="text-sm font-semibold text-primary-700 underline-offset-2 hover:underline">← All users</Link>
-      <h1 className="text-2xl font-bold text-gray-850">{`${profile.firstName} ${profile.lastName}`.trim() || profile.email}</h1>
+      <PageHeader title="Users" crumbs={[{ href: "/admin", label: "Dashboard" }, { href: "/admin/users", label: "Manage Users" }, { label: name }]} />
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card title="Verification and salary account">
-          <dl className="grid gap-2 text-sm">
-            <div className="flex items-center gap-2"><dt className="text-gray-700">KYC:</dt><dd><StatusPill status={profile.kycStatus} /></dd></div>
-            <div className="flex items-center gap-2"><dt className="text-gray-700">Salary account:</dt><dd><StatusPill status={account?.status ?? "none"} /></dd></div>
-            {account?.accountNumber ? (
-              <div><dt className="text-gray-700">Pay into</dt><dd className="font-semibold">{account.accountNumber} · {account.bankName} · {account.accountName}</dd></div>
-            ) : null}
-          </dl>
-        </Card>
-        <Card title="Active split rules">
-          {target.activeRules.length === 0 ? (
-            <EmptyState title="No active rules">A pay-in will be recorded, and the salary stays in the salary account.</EmptyState>
-          ) : (
-            <ol className="flex flex-col gap-2 text-sm">
-              {target.activeRules.map((r) => (
-                <li key={r.id} className="flex justify-between border-b border-gray-150 py-1.5">
-                  <span>P{r.priority} · {r.name} ({r.destinationType})</span>
-                  <span className="tabular-nums">{r.method === "fixed" ? formatNaira(r.amountKobo ?? 0n) : `${formatPercent(r.percentBps ?? 0)} of salary`}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </Card>
-      </div>
-
-      <Card title="Test salary pay-in">
-        {!target.eligible ? (
-          <p role="status" className="text-gray-800">
-            Not eligible: {profile.kycStatus !== "approved" ? "the user's identity is not verified." : "the user has no active salary account."}
+      <section aria-label="Profile" className="flex flex-wrap items-center gap-5 rounded-2xl bg-offwhite-100 p-5 sm:p-7">
+        <span aria-hidden="true" className="flex size-16 shrink-0 items-center justify-center rounded-full bg-primary-800 text-2xl font-semibold text-white sm:size-18">
+          {(profile.firstName || profile.email).slice(0, 1).toUpperCase()}
+        </span>
+        <div className="flex min-w-0 flex-col gap-1">
+          <h2 className="flex flex-wrap items-center gap-3 text-2xl font-normal text-gray-850 sm:text-[1.75rem]">
+            {name}
+            <StatusPill status={profile.kycStatus} label={profile.kycStatus === "approved" ? "Verified" : undefined} />
+          </h2>
+          <p className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-gray-850">
+            <span className="text-lg break-all">{profile.email}</span>
+            <span className="text-sm">Country: {countryName(profile.country)}</span>
+            <span className="text-sm">Joined: {formatDay(profile.createdAt)}</span>
           </p>
-        ) : open ? (
-          <div className="flex flex-col gap-3">
-            <p className="font-semibold text-gray-850">
-              Waiting for Paystack to confirm <Money kobo={open.payin.amountKobo} />.
+        </div>
+      </section>
+
+      <section aria-label="Totals" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatTile label="Active Split Rule" value={target.activeRules.length}>
+          <span>
+            {target.activeRules.length === 0 ? "Salary stays in the salary account" : `${formatNaira(fixedKobo)} fixed · ${formatPercent(percentBps)} of salary`}
+          </span>
+        </StatTile>
+        <StatTile label="Salary Account" value={account?.accountNumber ?? <StatusPill status={account?.status ?? "none"} />}>
+          <span>{account?.accountNumber ? `${account.bankName ?? "Paystack"} · ${account.accountName ?? ""}` : "Created after identity approval"}</span>
+        </StatTile>
+        <StatTile label="Expected Salary Date" value={payDayLabel(profile.expectedSalaryDay) ?? "Not set"}>
+          <span>Informational only; salary arrival starts a split</span>
+        </StatTile>
+        <StatTile label="Salary Received" value={<Money kobo={receivedKobo} />}>
+          <span>
+            {confirmed.length} confirmed {confirmed.length === 1 ? "payment" : "payments"}
+          </span>
+        </StatTile>
+      </section>
+
+      <Panel title="Test salary pay-in" id="test-pay-in">
+        <div className="rounded-xl border border-gray-100 bg-white p-4 sm:p-6">
+          {!target.eligible ? (
+            <p role="status" className="text-gray-800">
+              Not eligible: {profile.kycStatus !== "approved" ? "the user's identity is not verified." : "the user has no active salary account."}
             </p>
-            <ol className="list-decimal space-y-1 pl-5 text-sm text-gray-800">
-              <li>
-                Open the Paystack demo bank: <a href={DEMO_BANK.url} target="_blank" rel="noreferrer" className="font-semibold text-primary-700 underline">{DEMO_BANK.url}</a>
-              </li>
-              <li>Sign in with demo account <strong>{DEMO_BANK.accountNumber}</strong> and PIN <strong>{DEMO_BANK.pin}</strong> (Paystack&apos;s public test values).</li>
-              <li>
-                Transfer <strong>{formatNaira(open.payin.amountKobo)}</strong> to <strong>{account?.accountNumber}</strong> ({account?.bankName}).
-              </li>
-              <li>Paystack sends charge.success to PaySplit. The split appears below once it is processed.</li>
-            </ol>
-            <AutoRefresh label="Waiting for the payment." />
+          ) : open ? (
+            <div className="flex flex-col gap-3">
+              <p className="font-medium text-gray-850">
+                Waiting for Paystack to confirm <Money kobo={open.payin.amountKobo} />.
+              </p>
+              <ol className="list-decimal space-y-1 pl-5 text-sm text-gray-800">
+                <li>
+                  Open the Paystack demo bank:{" "}
+                  <a href={DEMO_BANK.url} target="_blank" rel="noreferrer" className="font-medium text-primary-700 underline">
+                    {DEMO_BANK.url}
+                  </a>
+                </li>
+                <li>
+                  Sign in with demo account <strong>{DEMO_BANK.accountNumber}</strong> and PIN <strong>{DEMO_BANK.pin}</strong> (Paystack&apos;s public test values).
+                </li>
+                <li>
+                  Transfer <strong>{formatNaira(open.payin.amountKobo)}</strong> to <strong>{account?.accountNumber}</strong> ({account?.bankName}).
+                </li>
+                <li>Paystack sends charge.success to PaySplit. The split appears below once it is processed.</li>
+              </ol>
+              <AutoRefresh label="Waiting for the payment." />
+              <PayinForm userId={id} />
+            </div>
+          ) : (
             <PayinForm userId={id} />
+          )}
+        </div>
+      </Panel>
+
+      <Panel title="Active split rules">
+        {target.activeRules.length === 0 ? (
+          <div className={`${table.wrap} p-6`}>
+            <EmptyState title="No active rules">A pay-in will be recorded, and the salary stays in the salary account.</EmptyState>
           </div>
         ) : (
-          <PayinForm userId={id} />
+          <div className={table.wrap}>
+            <table className={`${table.table} min-w-[520px]`}>
+              <caption className="sr-only">Active split rules in the order they are funded</caption>
+              <thead>
+                <tr>
+                  <th scope="col" className={table.th}>Priority</th>
+                  <th scope="col" className={table.th}>Rule name</th>
+                  <th scope="col" className={table.th}>Destination</th>
+                  <th scope="col" className={table.th}>Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {target.activeRules.map((r) => (
+                  <tr key={r.id} className={table.tr}>
+                    <td className={table.td}>{r.priority}</td>
+                    <td className={table.td}>{r.name}</td>
+                    <td className={`${table.td} capitalize`}>{r.destinationType}</td>
+                    <td className={`${table.td} whitespace-nowrap tabular-nums`}>
+                      {r.method === "fixed" ? formatNaira(r.amountKobo ?? 0n) : `${formatPercent(r.percentBps ?? 0)} of salary`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
-      </Card>
+      </Panel>
 
       {run ? <SplitBreakdown run={run} /> : null}
 
-      <Card title="Salary transactions">
+      <Panel title="Salary transactions">
         {salary.length === 0 ? (
-          <EmptyState title="No salary received yet" />
+          <div className={`${table.wrap} p-6`}>
+            <EmptyState title="No salary received yet" />
+          </div>
         ) : (
-          <ul className="flex flex-col gap-2 text-sm">
-            {salary.map(({ payment, execution }) => (
-              <li key={payment.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-150 py-2">
-                <span>
-                  <Money kobo={payment.amountKobo} /> · {formatDate(payment.paidAt)} · ref {payment.providerReference}
-                  {payment.livemode ? "" : " · test mode"}
-                </span>
-                {execution ? (
-                  <span className="flex items-center gap-2"><StatusPill status={execution.status} /> {execution.trigger === "automatic" ? "automatic" : "Run Now"}</span>
-                ) : (
-                  <StatusPill status="awaiting_payment" label="Not split: same pay cycle, waits for Run Now" />
-                )}
-              </li>
-            ))}
-          </ul>
+          <div className={table.wrap}>
+            <table className={`${table.table} min-w-[720px]`}>
+              <caption className="sr-only">Salary payments, newest first</caption>
+              <thead>
+                <tr>
+                  <th scope="col" className={table.th}>Reference</th>
+                  <th scope="col" className={table.th}>Date</th>
+                  <th scope="col" className={table.th}>Amount</th>
+                  <th scope="col" className={table.th}>Split</th>
+                  <th scope="col" className={table.th}>Trigger</th>
+                </tr>
+              </thead>
+              <tbody>
+                {salary.map(({ payment, execution }) => (
+                  <tr key={payment.id} className={table.tr}>
+                    <td className={`${table.td} max-w-48 truncate`} title={payment.providerReference}>{payment.providerReference}</td>
+                    <td className={`${table.td} whitespace-nowrap`}>{formatDayTime(payment.paidAt)}</td>
+                    <td className={`${table.td} whitespace-nowrap text-success-700`}>
+                      +<Money kobo={payment.amountKobo} />
+                      {payment.livemode ? null : <span className="block text-xs text-gray-700">Test mode</span>}
+                    </td>
+                    <td className={table.td}>
+                      {payment.status !== "confirmed" ? (
+                        <StatusPill status={payment.status} />
+                      ) : execution ? (
+                        <StatusPill status={execution.status} />
+                      ) : (
+                        <StatusPill status="awaiting_payment" label="Not split: same pay cycle, waits for Run Now" />
+                      )}
+                    </td>
+                    <td className={table.td}>{execution ? (execution.trigger === "automatic" ? "Automatic" : "Run Now") : "None"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
-      </Card>
+      </Panel>
 
-      <Card title="Pay-in history">
+      <Panel title="Pay-in history">
         {payins.length === 0 ? (
-          <EmptyState title="No test pay-ins for this user" />
+          <div className={`${table.wrap} p-6`}>
+            <EmptyState title="No test pay-ins for this user" />
+          </div>
         ) : (
-          <ul className="flex flex-col gap-2 text-sm">
-            {payins.map(({ payin, payment, execution, admin }) => (
-              <li key={payin.id} className="flex flex-wrap justify-between gap-2 border-b border-gray-150 py-2">
-                <span>
-                  {formatDate(payin.createdAt)} · submitted <Money kobo={payin.amountKobo} />
-                  {payment ? <> · confirmed <Money kobo={payment.amountKobo} /> (ref {payment.providerReference})</> : null} · by {admin?.firstName ?? "admin"}
-                </span>
-                <span className="flex gap-2"><StatusPill status={payin.status} />{execution ? <StatusPill status={execution.status} /> : null}</span>
-              </li>
-            ))}
-          </ul>
+          <div className={table.wrap}>
+            <table className={`${table.table} min-w-[720px]`}>
+              <caption className="sr-only">Admin test pay-ins for this user, newest first</caption>
+              <thead>
+                <tr>
+                  <th scope="col" className={table.th}>Requested</th>
+                  <th scope="col" className={table.th}>Submitted</th>
+                  <th scope="col" className={table.th}>Confirmed</th>
+                  <th scope="col" className={table.th}>By</th>
+                  <th scope="col" className={table.th}>Pay-in</th>
+                  <th scope="col" className={table.th}>Split</th>
+                </tr>
+              </thead>
+              <tbody>
+                {payins.map(({ payin, payment, execution, admin }) => (
+                  <tr key={payin.id} className={table.tr}>
+                    <td className={`${table.td} whitespace-nowrap`}>{formatDayTime(payin.createdAt)}</td>
+                    <td className={`${table.td} whitespace-nowrap`}><Money kobo={payin.amountKobo} /></td>
+                    <td className={table.td}>
+                      {payment ? (
+                        <>
+                          <Money kobo={payment.amountKobo} />
+                          <span className="block max-w-40 truncate text-xs text-gray-700" title={payment.providerReference}>ref {payment.providerReference}</span>
+                        </>
+                      ) : (
+                        "Not yet"
+                      )}
+                    </td>
+                    <td className={table.td}>{admin?.firstName || "Admin"}</td>
+                    <td className={table.td}><StatusPill status={payin.status} /></td>
+                    <td className={table.td}>{execution ? <StatusPill status={execution.status} /> : <span className="text-gray-700">None yet</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
-      </Card>
+      </Panel>
     </>
   );
 }

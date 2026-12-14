@@ -6,6 +6,7 @@ import { ActionButton } from "@/components/action-button";
 import { StatusPill, formatDay } from "@/components/ui";
 import { getOrCreateProfile, requireVerifiedUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { greetingFor, lagosParts, TZ } from "@/lib/lagos-time";
 import { categoryLabel } from "@/lib/wallet-style";
 import { DashboardView, type DashboardData } from "./dashboard-view";
 import type { ActivityRow, OnboardingStep } from "./widgets";
@@ -22,20 +23,8 @@ const KYC_LABEL: Record<string, string> = {
   reverification_required: "Re-verification required",
 };
 
-const TZ = "Africa/Lagos";
 const MONTHS = 9;
 
-/** Lagos calendar parts for a date. */
-function lagosParts(d: Date) {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", { timeZone: TZ, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", hourCycle: "h23", weekday: "long" })
-      .formatToParts(d)
-      .map((p) => [p.type, p.value]),
-  );
-  return { year: Number(parts.year), month: Number(parts.month), day: Number(parts.day), hour: Number(parts.hour), weekday: parts.weekday ?? "" };
-}
-
-const ordinal = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th"}`;
 const monthKey = (year: number, month: number) => `${year}-${String(month).padStart(2, "0")}`;
 
 /** The next date (Lagos) on which the expected salary day falls, clamped to short months. */
@@ -80,8 +69,9 @@ export default async function DashboardPage(props: PageProps<"/dashboard">) {
 
   const now = new Date();
   const t = lagosParts(now);
-  const greeting = t.hour < 12 ? "Good Morning" : t.hour < 17 ? "Good Afternoon" : "Good Evening";
-  const today = `${t.weekday}, ${now.toLocaleDateString("en-US", { timeZone: TZ, month: "long" })} ${ordinal(t.day)}, ${t.year}`;
+  const g = greetingFor(now);
+  const greeting = g.greeting;
+  const today = `${g.weekday}, ${g.date}`;
 
   // Cash flow for the last nine Lagos calendar months.
   const months: { key: string; label: string; toWalletsKobo: bigint; toBeneficiariesKobo: bigint }[] = [];
