@@ -1,6 +1,7 @@
 import { getExecution } from "@paysplit/db";
 import type { Metadata } from "next";
-import Link from "next/link";
+import { PageBody } from "@/components/app-shell";
+import { PageHeader } from "@/components/ui";
 import { notFound } from "next/navigation";
 import { requireVerifiedUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
@@ -16,12 +17,10 @@ export default async function SplitDetailPage(props: PageProps<"/splits/[id]">) 
   const run = await getExecution(getDb(), id, user.id);
   if (!run) notFound();
   return (
-    <>
-      <Link href="/splits" className="text-sm font-semibold text-primary-700 underline-offset-2 hover:underline">
-        ← All splits
-      </Link>
+    <PageBody>
+      <PageHeader title="Split details" crumbs={[{ href: "/dashboard", label: "Dashboard" }, { href: "/splits", label: "Transactions" }, { label: "Split details" }]} />
       <SplitBreakdown run={run} retry />
-    </>
+    </PageBody>
   );
 }
 

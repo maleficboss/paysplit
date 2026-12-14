@@ -1,123 +1,203 @@
 import { formatNaira, formatPercent, SKIP_REASON_LABEL } from "@paysplit/core";
-import { listExecutions, listSalaryPayments, previewRunNow } from "@paysplit/db";
+import { listAllocationActivity, listExecutions, listSalaryPayments, previewRunNow } from "@paysplit/db";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Card, EmptyState, Money, StatusPill, formatDate } from "@/components/ui";
+import { PageBody } from "@/components/app-shell";
+import { ChevronRight } from "@/components/icons";
+import { EmptyState, Panel, StatusPill, formatDayTime, table } from "@/components/ui";
 import { requireVerifiedUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { categoryLabel } from "@/lib/wallet-style";
 import { ConfirmRunNow } from "./confirm-run-now";
+import { TransactionsView, type TxRow } from "./transactions-view";
 
-export const metadata: Metadata = { title: "Splits · PaySplit" };
+export const metadata: Metadata = { title: "Transactions · PaySplit" };
+
+const longTime = (d: Date) =>
+  `${d.toLocaleDateString("en-US", { timeZone: "Africa/Lagos", month: "short", day: "numeric", year: "numeric" })} at ${d.toLocaleTimeString("en-US", { timeZone: "Africa/Lagos", hour: "2-digit", minute: "2-digit" })}`;
 
 /**
- * FR-18 Run Now with a preview before confirming, and FR-20 split history.
- * The preview moves no money; confirming re-plans on the server and refuses
- * if anything changed since this page was rendered.
+ * The Figma "Transactions" frame (FR-22, FR-23): every salary received, wallet
+ * allocation and beneficiary transfer, with the receipt panel and a CSV
+ * statement. Run Now (FR-18) and the split history (FR-20) sit with it.
  */
-export default async function SplitsPage() {
+export default async function TransactionsPage() {
   const user = await requireVerifiedUser("/splits");
   const db = getDb();
-  const [preview, runs, payments] = await Promise.all([previewRunNow(db, user.id), listExecutions(db, user.id), listSalaryPayments(db, user.id)]);
+  const [preview, runs, payments, activity] = await Promise.all([
+    previewRunNow(db, user.id),
+    listExecutions(db, user.id, 50),
+    listSalaryPayments(db, user.id, 100),
+    listAllocationActivity(db, user.id, 300),
+  ]);
+
+  const rows: TxRow[] = [];
+  for (const { payment: p, executionId } of payments) {
+    rows.push({
+      id: `salary-${p.id}`,
+      type: "salary",
+      reference: p.providerReference,
+      description: `Transfer from ${p.senderName ?? "employer"}`,
+      destination: "Your salary account",
+      category: "Salary",
+      date: formatDayTime(p.paidAt),
+      timestamp: longTime(p.paidAt),
+      iso: p.paidAt.toISOString(),
+      status: p.status === "reversed" ? "reversed" : "received",
+      amount: `+${formatNaira(p.amountKobo, { kobo: "auto" })}`,
+      amountKobo: p.amountKobo.toString(),
+      source: `${p.senderName ?? "Unknown sender"}${p.senderBank ? `, ${p.senderBank}` : ""}${p.livemode ? "" : " (test mode)"}`,
+      rule: null,
+      providerReference: p.providerTransactionId,
+      failureReason: null,
+      splitHref: executionId ? `/splits/${executionId}` : null,
+    });
+  }
+  for (const { allocation: a, startedAt, executionReference, category, latestTransfer, beneficiaryBank, beneficiaryAccountLast4 } of activity) {
+    if (a.status === "skipped") continue; // nothing moved; the split details show skipped rules and why
+    const wallet = a.destinationType === "wallet";
+    const at = latestTransfer?.createdAt ?? startedAt;
+    rows.push({
+      id: a.id,
+      type: wallet ? "wallet" : "beneficiary",
+      reference: wallet ? executionReference : (latestTransfer?.idempotencyKey ?? executionReference),
+      description: wallet ? `${a.destinationName} Wallet` : `Transfer to ${a.destinationName}`,
+      destination: wallet ? `${a.destinationName} (wallet)` : `${a.destinationName}${beneficiaryBank ? `, ${beneficiaryBank}` : ""}${beneficiaryAccountLast4 ? ` ••••${beneficiaryAccountLast4}` : ""}`,
+      category: categoryLabel(category ?? "other"),
+      date: formatDayTime(at),
+      timestamp: longTime(at),
+      iso: at.toISOString(),
+      status: wallet ? a.status : (latestTransfer?.status ?? a.status),
+      amount: `-${formatNaira(a.allocatedKobo, { kobo: "auto" })}`,
+      amountKobo: (-a.allocatedKobo).toString(),
+      source: "Your salary account",
+      rule: `${a.ruleName} (priority ${a.priority}, ${a.method === "fixed" ? "fixed" : `${formatPercent(a.percentBps ?? 0)} of salary`})`,
+      providerReference: latestTransfer?.providerTransferCode ?? null,
+      failureReason:
+        latestTransfer?.status === "failed" || latestTransfer?.status === "reversed"
+          ? `${latestTransfer.failureReason ?? "The transfer did not go through."} The money is back in your salary account.`
+          : latestTransfer?.status === "retrying"
+            ? "We are confirming this transfer with the bank. It is not failed; nothing will be sent twice."
+            : null,
+      splitHref: `/splits/${a.executionId}`,
+    });
+  }
+  rows.sort((x, y) => (x.iso < y.iso ? 1 : x.iso > y.iso ? -1 : 0)); // ISO times sort as text, newest first
 
   return (
-    <>
-      <h1 className="text-2xl font-bold text-gray-850">Splits</h1>
-      <Card title="Run Now">
-        {!preview.eligible ? (
-          <EmptyState title="Nothing to split right now">
-            <p>{preview.message}</p>
-            <p className="mt-1">
-              Free in your salary account: <Money kobo={preview.freeKobo} />
-            </p>
-          </EmptyState>
-        ) : (
-          <>
+    <PageBody>
+      <TransactionsView rows={rows}>
+      {preview.eligible ? (
+        <Panel title="Run Now" id="run-now-heading">
+          <div className="flex flex-col gap-4 rounded-xl border border-gray-100 bg-white p-4 sm:p-5">
             <p className="text-gray-800">
-              Review this split of the salary payment of <strong>{formatNaira(preview.payment.amountKobo)}</strong> received {formatDate(preview.payment.paidAt)}. Nothing moves
-              until you confirm.
+              Review this split of the salary payment of <strong>{formatNaira(preview.payment.amountKobo)}</strong> received {formatDayTime(preview.payment.paidAt)}. Nothing moves until you confirm.
             </p>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[560px] text-left text-sm">
+              <table className={`${table.table} min-w-[640px]`}>
                 <caption className="sr-only">Expected allocations</caption>
-                <thead className="text-gray-700">
+                <thead>
                   <tr>
-                    <th scope="col" className="py-2 pr-3">Order</th>
-                    <th scope="col" className="py-2 pr-3">Rule and destination</th>
-                    <th scope="col" className="py-2 pr-3">Rule</th>
-                    <th scope="col" className="py-2 pr-3 text-right">Requested</th>
-                    <th scope="col" className="py-2 pr-3 text-right">Available</th>
-                    <th scope="col" className="py-2">Outcome</th>
+                    <th scope="col" className={table.th}>Order</th>
+                    <th scope="col" className={table.th}>Rule and destination</th>
+                    <th scope="col" className={table.th}>Rule</th>
+                    <th scope="col" className={`${table.th} text-right`}>Requested</th>
+                    <th scope="col" className={`${table.th} text-right`}>Available</th>
+                    <th scope="col" className={table.th}>Outcome</th>
                   </tr>
                 </thead>
                 <tbody>
                   {preview.plan.allocations.map((a) => (
-                    <tr key={a.ruleId} className="border-t border-gray-150">
-                      <td className="py-2 pr-3">{a.position}</td>
-                      <td className="py-2 pr-3">
+                    <tr key={a.ruleId} className={table.tr}>
+                      <td className={table.td}>{a.position}</td>
+                      <td className={table.td}>
                         {a.ruleName} → {preview.destinationNames[a.ruleId]} <span className="text-gray-700">({a.destinationType})</span>
                       </td>
-                      <td className="py-2 pr-3">
+                      <td className={table.td}>
                         P{a.priority} · {a.allocation.method === "fixed" ? "Fixed" : formatPercent(a.allocation.basisPoints)}
                       </td>
-                      <td className="py-2 pr-3 text-right tabular-nums">{formatNaira(a.requestedKobo)}</td>
-                      <td className="py-2 pr-3 text-right tabular-nums">{formatNaira(a.availableKobo)}</td>
-                      <td className="py-2">{a.outcome === "allocated" ? <StatusPill status="successful" label="Will allocate" /> : <StatusPill status="skipped" label={SKIP_REASON_LABEL[a.skipReason!]} />}</td>
+                      <td className={`${table.td} text-right tabular-nums`}>{formatNaira(a.requestedKobo)}</td>
+                      <td className={`${table.td} text-right tabular-nums`}>{formatNaira(a.availableKobo)}</td>
+                      <td className={table.td}>{a.outcome === "allocated" ? <StatusPill status="successful" label="Will allocate" /> : <StatusPill status="skipped" label={SKIP_REASON_LABEL[a.skipReason!]} />}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-              <div><dt className="text-gray-700">To wallets</dt><dd className="font-semibold">{formatNaira(preview.plan.totalToWalletsKobo)}</dd></div>
-              <div><dt className="text-gray-700">To beneficiaries</dt><dd className="font-semibold">{formatNaira(preview.plan.totalToBeneficiariesKobo)}</dd></div>
-              <div><dt className="text-gray-700">Total allocated</dt><dd className="font-semibold">{formatNaira(preview.plan.totalAllocatedKobo)}</dd></div>
-              <div><dt className="text-gray-700">Stays in salary account</dt><dd className="font-semibold">{formatNaira(preview.plan.remainderKobo)}</dd></div>
+            <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+              {(
+                [
+                  ["To wallets", preview.plan.totalToWalletsKobo],
+                  ["To beneficiaries", preview.plan.totalToBeneficiariesKobo],
+                  ["Total allocated", preview.plan.totalAllocatedKobo],
+                  ["Stays in salary account", preview.plan.remainderKobo],
+                ] as const
+              ).map(([k, v]) => (
+                <div key={k} className="rounded-xl bg-offwhite-100 p-3">
+                  <dt className="text-gray-700">{k}</dt>
+                  <dd className="text-lg font-semibold text-gray-850 tabular-nums">{formatNaira(v)}</dd>
+                </div>
+              ))}
             </dl>
             <ConfirmRunNow salaryPaymentId={preview.payment.id} planHash={preview.planHash} />
-          </>
-        )}
-      </Card>
+          </div>
+        </Panel>
+      ) : null}
+      </TransactionsView>
 
-      <Card title="Split history">
-        {runs.length === 0 ? (
-          <EmptyState title="No splits yet">Your first split runs when your salary arrives.</EmptyState>
-        ) : (
-          <ul className="flex flex-col gap-3">
-            {runs.map(({ execution: e, payment: p }) => (
-              <li key={e.id}>
-                <Link href={`/splits/${e.id}`} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-150 p-4 hover:bg-offwhite-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:outline-none">
-                  <span>
-                    <span className="font-semibold text-gray-850">{formatDate(e.startedAt)}</span>{" "}
-                    <span className="text-sm text-gray-700">· {e.trigger === "automatic" ? "Automatic" : "Run Now"} · salary {formatNaira(p.amountKobo)}</span>
-                  </span>
-                  <span className="flex items-center gap-3 text-sm">
-                    <span>Allocated {formatNaira(e.totalAllocatedKobo)}</span>
-                    <StatusPill status={e.status} />
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-
-      <Card title="Salary received">
-        {payments.length === 0 ? (
-          <EmptyState title="No salary received yet">Share your salary account details with your employer from the dashboard.</EmptyState>
-        ) : (
-          <ul className="flex flex-col gap-2 text-sm">
-            {payments.map(({ payment: p, executionId, executionStatus }) => (
-              <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-150 py-2">
-                <span>
-                  <strong><Money kobo={p.amountKobo} sign="always" /></strong> · {formatDate(p.paidAt)} · {p.senderName ?? "Unknown sender"}
-                  {!p.livemode ? <span className="ml-2 text-gray-700">(test mode)</span> : null}
-                </span>
-                {executionId ? <StatusPill status={executionStatus ?? "pending"} /> : <StatusPill status="awaiting_payment" label="Not split yet: use Run Now" />}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-    </>
+      <Panel
+        title="Split History"
+        footer={!preview.eligible ? <span>Run Now: {preview.message} Free in your salary account: {formatNaira(preview.freeKobo)}.</span> : undefined}
+      >
+        <div className={table.wrap}>
+          <table className={`${table.table} min-w-[820px]`}>
+            <caption className="sr-only">Every split run with its totals (FR-20)</caption>
+            <thead>
+              <tr>
+                <th scope="col" className={table.th}>Date</th>
+                <th scope="col" className={table.th}>Trigger</th>
+                <th scope="col" className={table.th}>Salary used</th>
+                <th scope="col" className={table.th}>To wallets</th>
+                <th scope="col" className={table.th}>To beneficiaries</th>
+                <th scope="col" className={table.th}>Remaining</th>
+                <th scope="col" className={table.th}>Status</th>
+                <th scope="col" className={table.th}><span className="sr-only">Details</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {runs.length === 0 ? (
+                <tr className={table.tr}>
+                  <td colSpan={8}>
+                    <EmptyState title="No splits yet">Your first split runs when your salary arrives.</EmptyState>
+                  </td>
+                </tr>
+              ) : (
+                runs.map(({ execution: e, payment: p }) => (
+                  <tr key={e.id} className={`${table.tr} hover:bg-offwhite-50`}>
+                    <td className={`${table.td} whitespace-nowrap`}>{formatDayTime(e.startedAt)}</td>
+                    <td className={table.td}>{e.trigger === "automatic" ? "Automatic" : "Run Now"}</td>
+                    <td className={`${table.td} tabular-nums`}>
+                      {formatNaira(e.availableKobo, { kobo: "auto" })}
+                      <span className="block text-xs text-gray-700">of {formatNaira(p.amountKobo, { kobo: "auto" })} received</span>
+                    </td>
+                    <td className={`${table.td} tabular-nums`}>{formatNaira(e.totalToWalletsKobo, { kobo: "auto" })}</td>
+                    <td className={`${table.td} tabular-nums`}>{formatNaira(e.totalToBeneficiariesKobo, { kobo: "auto" })}</td>
+                    <td className={`${table.td} tabular-nums`}>{formatNaira(e.remainderKobo, { kobo: "auto" })}</td>
+                    <td className={table.td}>
+                      <StatusPill status={e.status} />
+                    </td>
+                    <td className={`${table.td} w-10`}>
+                      <Link href={`/splits/${e.id}`} aria-label={`Split details for ${formatDayTime(e.startedAt)}`} className="flex rounded p-1 hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:outline-none">
+                        <ChevronRight size={18} />
+                      </Link>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+    </PageBody>
   );
 }

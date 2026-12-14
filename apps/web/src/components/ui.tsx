@@ -249,7 +249,7 @@ export const table = {
   wrap: "overflow-x-auto rounded-xl border border-gray-100 bg-white",
   table: "w-full text-left text-sm",
   th: "px-4 py-3 text-[0.8125rem] font-normal whitespace-nowrap text-gray-700",
-  td: "px-4 py-3.5 align-middle text-gray-850",
+  td: "px-4 py-3.5 align-middle", // colour inherits gray-850, so amount tones can override it
   tr: "border-t border-gray-100",
 };
 

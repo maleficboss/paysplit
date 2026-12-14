@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { SearchIcon } from "@/components/icons";
+import { ChevronLeft, ChevronRight, SearchIcon } from "@/components/icons";
 
 /** Closes a popover on Escape or an outside click. */
 export function useDismiss(open: boolean, close: () => void, root: React.RefObject<HTMLElement | null>) {
@@ -56,5 +56,34 @@ export function Segmented<T extends string>({ options, value, onChange, label }:
         </button>
       ))}
     </div>
+  );
+}
+
+/** The Figma pager: previous, numbered pages (current in black), next. */
+export function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (p: number) => void }) {
+  if (pages <= 1) return null;
+  const numbers = Array.from({ length: pages }, (_, i) => i).filter((i) => i < 5 || i === pages - 1 || Math.abs(i - page) <= 1);
+  return (
+    <nav aria-label="Pages" className="flex items-center gap-1">
+      <button type="button" onClick={() => onPage(page - 1)} disabled={page === 0} aria-label="Previous page" className="rounded-full p-2 text-gray-850 hover:bg-white disabled:text-gray-400">
+        <ChevronLeft size={18} />
+      </button>
+      {numbers.map((n, i) => (
+        <span key={n} className="flex items-center">
+          {i > 0 && n - numbers[i - 1]! > 1 ? <span className="px-1 text-gray-700">…</span> : null}
+          <button
+            type="button"
+            onClick={() => onPage(n)}
+            aria-current={n === page ? "page" : undefined}
+            className={`size-8 rounded-full text-sm ${n === page ? "bg-black text-white" : "text-gray-850 hover:bg-white"}`}
+          >
+            {n + 1}
+          </button>
+        </span>
+      ))}
+      <button type="button" onClick={() => onPage(page + 1)} disabled={page >= pages - 1} aria-label="Next page" className="rounded-full bg-gray-100 p-2 text-gray-850 hover:bg-white disabled:text-gray-400">
+        <ChevronRight size={18} />
+      </button>
+    </nav>
   );
 }
