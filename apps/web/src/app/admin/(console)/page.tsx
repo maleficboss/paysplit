@@ -7,6 +7,7 @@ import { getDb } from "@/lib/db";
 import { greetingFor } from "@/lib/lagos-time";
 import { RecentPayments, RecentUsers } from "./admin-tables";
 import { toPaymentRow, toUserRow } from "./rows";
+import { AdminSplitLink } from "./split-link";
 
 export const metadata: Metadata = { title: "Admin · PaySplit" };
 
@@ -98,6 +99,7 @@ export default async function AdminHome() {
                     <td className={table.td}><StatusPill status={payin.status} /></td>
                     <td className={table.td}>{execution ? <StatusPill status={execution.status} /> : <span className="text-gray-700">None yet</span>}</td>
                     <td className={`${table.td} text-right`}>
+                      {execution && payment ? <AdminSplitLink userId={payin.userId} runId={execution.id} reference={payment.providerReference} /> : null}
                       <Link href={`/admin/users/${payin.userId}`} className={linkClass}>Open user</Link>
                     </td>
                   </tr>

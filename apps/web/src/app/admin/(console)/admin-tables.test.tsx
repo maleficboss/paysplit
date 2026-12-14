@@ -12,7 +12,8 @@ describe("Admin recent salary payments", () => {
     reference: "salary-test-001",
     paidAt: "2026-12-14T00:00:00.000Z",
     amountKobo: "60000000",
-    splitStatus: "completed",
+    splitStatus: "successful",
+    executionId: "run-1",
     testMode: true,
   };
 
@@ -23,14 +24,17 @@ describe("Admin recent salary payments", () => {
 
     expect(html).toContain("+₦600,000.00");
     expect(html).not.toContain("-₦600,000.00");
+    expect(html).toContain('href="/admin/users/user-1/splits/run-1"');
   });
 
   it("keeps received salaries positive before splitting", () => {
     const html = renderToStaticMarkup(
-      <RecentPayments rows={[{ ...payment, splitStatus: null }]} />,
+      <RecentPayments rows={[{ ...payment, splitStatus: null, executionId: null }]} />,
     );
 
     expect(html).toContain("+₦600,000.00");
+    expect(html).not.toContain("View split");
+    expect(html).toContain("Not split");
   });
 
   it("preserves the exact kobo amount", () => {

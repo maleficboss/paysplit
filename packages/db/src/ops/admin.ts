@@ -184,15 +184,28 @@ export async function listAdminPayins(db: Db, userId?: string) {
     .limit(50);
 }
 
-/** Every salary payment for one user, with its run, for the admin user view. */
-export async function listUserSalaryForAdmin(db: Db, userId: string) {
-  return db
+/** FR-31: page through one employee's salary history without limiting the profile totals to the visible rows. */
+export async function getAdminSalaryHistory(db: Db, userId: string, requestedPage = 1) {
+  const pageSize = 50;
+  const [totals] = await db
+    .select({
+      count: sql<number>`count(*)::int`,
+      confirmed: sql<number>`count(*) filter (where ${salaryPayments.status} = 'confirmed')::int`,
+      amount: sql<string>`coalesce(sum(${salaryPayments.amountKobo}) filter (where ${salaryPayments.status} = 'confirmed'), 0)::text`,
+    })
+    .from(salaryPayments)
+    .where(eq(salaryPayments.userId, userId));
+  const pages = Math.max(1, Math.ceil(totals!.count / pageSize));
+  const page = Number.isSafeInteger(requestedPage) ? Math.min(pages, Math.max(1, requestedPage)) : 1;
+  const rows = await db
     .select({ payment: salaryPayments, execution: splitExecutions })
     .from(salaryPayments)
     .leftJoin(splitExecutions, eq(splitExecutions.salaryPaymentId, salaryPayments.id))
     .where(eq(salaryPayments.userId, userId))
-    .orderBy(desc(salaryPayments.paidAt))
-    .limit(50);
+    .orderBy(desc(salaryPayments.paidAt), desc(salaryPayments.id))
+    .limit(pageSize)
+    .offset((page - 1) * pageSize);
+  return { rows, page, pages, confirmedCount: totals!.confirmed, receivedKobo: BigInt(totals!.amount) };
 }
 
 /** Latest confirmed salary payments across all users, with who received them and their split (FR-30). */
@@ -202,6 +215,7 @@ export async function listRecentSalaryPayments(db: Db, limit = 20) {
       payment: salaryPayments,
       user: { id: profiles.id, firstName: profiles.firstName, lastName: profiles.lastName, email: profiles.email },
       executionStatus: splitExecutions.status,
+      executionId: splitExecutions.id,
     })
     .from(salaryPayments)
     .innerJoin(profiles, eq(profiles.id, salaryPayments.userId))

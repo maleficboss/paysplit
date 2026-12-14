@@ -1,14 +1,16 @@
 import { formatNaira, formatPercent } from "@paysplit/core";
-import { getExecution, getPayinTarget, listAdminPayins, listUserSalaryForAdmin } from "@paysplit/db";
+import { getAdminSalaryHistory, getExecution, getPayinTarget, listAdminPayins } from "@paysplit/db";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { SplitBreakdown } from "@/components/split-breakdown";
-import { EmptyState, Money, PageHeader, Panel, StatTile, StatusPill, formatDay, formatDayTime, table } from "@/components/ui";
+import { EmptyState, Money, PageHeader, Panel, StatTile, StatusPill, formatDay, formatDayTime, linkClass, table } from "@/components/ui";
 import { requireAdmin } from "@/lib/admin";
 import { getDb } from "@/lib/db";
 import { DEMO_BANK } from "@/lib/providers";
 import { countryName, fullName, payDayLabel } from "../../rows";
+import { AdminSplitLink } from "../../split-link";
 import { PayinForm } from "./payin-form";
 import { CancelPayin } from "./cancel-payin";
 
@@ -27,14 +29,18 @@ export default async function AdminUserPage(props: PageProps<"/admin/users/[id]"
   const db = getDb();
   const target = await getPayinTarget(db, id);
   if (!target) notFound();
-  const [payins, salary] = await Promise.all([listAdminPayins(db, id), listUserSalaryForAdmin(db, id)]);
+  const { salaryPage } = await props.searchParams;
+  const [payins, history] = await Promise.all([
+    listAdminPayins(db, id),
+    getAdminSalaryHistory(db, id, typeof salaryPage === "string" ? Number(salaryPage) : 1),
+  ]);
+  const { rows: salary, page, pages, receivedKobo, confirmedCount } = history;
+  const historyHref = (n: number) => `/admin/users/${id}?salaryPage=${n}#salary-transactions`;
   const open = payins.find((p) => p.payin.status === "awaiting_payment");
   const latestRun = payins.find((p) => p.execution)?.execution;
-  const run = latestRun ? await getExecution(db, latestRun.id) : null;
+  const run = latestRun ? await getExecution(db, latestRun.id, id) : null;
   const { profile, account } = target;
   const name = fullName(profile);
-  const confirmed = salary.filter((s) => s.payment.status === "confirmed");
-  const receivedKobo = confirmed.reduce((sum, s) => sum + s.payment.amountKobo, 0n);
   const fixedKobo = target.activeRules.reduce((sum, r) => sum + (r.method === "fixed" ? (r.amountKobo ?? 0n) : 0n), 0n);
   const percentBps = target.activeRules.reduce((sum, r) => sum + (r.method === "percentage" ? (r.percentBps ?? 0) : 0), 0);
 
@@ -79,7 +85,7 @@ export default async function AdminUserPage(props: PageProps<"/admin/users/[id]"
         </StatTile>
         <StatTile label="Salary Received" value={<Money kobo={receivedKobo} />}>
           <span>
-            {confirmed.length} confirmed {confirmed.length === 1 ? "payment" : "payments"}
+            {confirmedCount} confirmed {confirmedCount === 1 ? "payment" : "payments"}
           </span>
         </StatTile>
       </section>
@@ -168,7 +174,18 @@ export default async function AdminUserPage(props: PageProps<"/admin/users/[id]"
 
       {run ? <SplitBreakdown run={run} /> : null}
 
-      <Panel title="Salary transactions">
+      <Panel
+        title="Salary transactions"
+        className="[&_h2]:scroll-mt-36 md:[&_h2]:scroll-mt-24"
+        id="salary-transactions"
+        footer={pages > 1 ? (
+          <nav aria-label="Salary history pages" className="flex items-center gap-4">
+            {page > 1 ? <Link href={historyHref(page - 1)} className={linkClass}>Newer payments</Link> : null}
+            <span>Page {page} of {pages}</span>
+            {page < pages ? <Link href={historyHref(page + 1)} className={linkClass}>Older payments</Link> : null}
+          </nav>
+        ) : null}
+      >
         {salary.length === 0 ? (
           <div className={`${table.wrap} p-6`}>
             <EmptyState title="No salary received yet" />
@@ -203,6 +220,7 @@ export default async function AdminUserPage(props: PageProps<"/admin/users/[id]"
                       ) : (
                         <StatusPill status="awaiting_payment" label="Not split: same pay cycle, waits for Run Now" />
                       )}
+                      {execution ? <AdminSplitLink userId={id} runId={execution.id} reference={payment.providerReference} /> : null}
                     </td>
                     <td className={table.td}>{execution ? (execution.trigger === "automatic" ? "Automatic" : "Run Now") : "None"}</td>
                   </tr>
@@ -249,7 +267,10 @@ export default async function AdminUserPage(props: PageProps<"/admin/users/[id]"
                     </td>
                     <td className={table.td}>{admin?.firstName || "Admin"}</td>
                     <td className={table.td}><StatusPill status={payin.status} /></td>
-                    <td className={table.td}>{execution ? <StatusPill status={execution.status} /> : <span className="text-gray-700">None yet</span>}</td>
+                    <td className={table.td}>
+                      {execution ? <StatusPill status={execution.status} /> : <span className="text-gray-700">None yet</span>}
+                      {execution && payment ? <AdminSplitLink userId={id} runId={execution.id} reference={payment.providerReference} /> : null}
+                    </td>
                   </tr>
                 ))}
               </tbody>

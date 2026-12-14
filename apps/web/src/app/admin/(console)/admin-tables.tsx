@@ -5,6 +5,7 @@ import { useId, useMemo, useState } from "react";
 import { Pager, SearchBox } from "@/components/controls";
 import { ChevronRight, EyeIcon, RefreshIcon } from "@/components/icons";
 import { EmptyState, Money, Panel, STATUS_LABEL, SignedAmount, StatusPill, formatDay, formatDayTime, linkClass, table } from "@/components/ui";
+import { AdminSplitLink } from "./split-link";
 
 /** One user row for the admin tables. Kobo travels as digit strings. */
 export type AdminUserRow = {
@@ -34,6 +35,7 @@ export type AdminPaymentRow = {
   paidAt: string;
   amountKobo: string;
   splitStatus: string | null;
+  executionId: string | null;
   testMode: boolean;
 };
 
@@ -174,6 +176,7 @@ export function RecentPayments({ rows }: { rows: AdminPaymentRow[] }) {
                   <td className={`${td} max-w-24 truncate`} title={r.reference}>{r.reference}</td>
                   <td className={td}>
                     <StatusPill status={r.splitStatus ?? "received"} label={r.splitStatus ? undefined : "Not split"} />
+                    {r.executionId ? <AdminSplitLink userId={r.userId} runId={r.executionId} reference={r.reference} /> : null}
                   </td>
                   <td className={`${td} whitespace-nowrap`}>
                     <SignedAmount kobo={BigInt(r.amountKobo)} direction="in" />

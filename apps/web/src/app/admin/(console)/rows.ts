@@ -47,6 +47,7 @@ export function toPaymentRow(r: Awaited<ReturnType<typeof listRecentSalaryPaymen
     paidAt: r.payment.paidAt.toISOString(),
     amountKobo: r.payment.amountKobo.toString(),
     splitStatus: r.executionStatus,
+    executionId: r.executionId,
     testMode: !r.payment.livemode,
   };
 }

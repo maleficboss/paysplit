@@ -32,6 +32,7 @@ import {
   createRule,
   confirmRunNow,
   dispatchTransfers,
+  getAdminSalaryHistory,
   getExecution,
   getPayinTarget,
   getUserBalances,
@@ -578,7 +579,7 @@ describe("admin test pay-in (FR-32)", () => {
     const unverified = await createUser({ kyc: "not_started" });
     await db.update(profiles).set({ kycStatus: "pending_review" }).where(eq(profiles.id, unverified.userId));
     // Later than every other test's payment, so they are the two most recent.
-    await processPaymentEvent(db, salaryEvent(u.accountNumber, "600,000", { paidAt: new Date("2027-01-05T09:00:00Z") }));
+    const first = await processPaymentEvent(db, salaryEvent(u.accountNumber, "600,000", { paidAt: new Date("2027-01-05T09:00:00Z") }));
     await processPaymentEvent(db, salaryEvent(u.accountNumber, "250,000", { paidAt: new Date("2027-01-06T09:00:00Z") }));
 
     const after = await adminOverview(db);
@@ -596,10 +597,43 @@ describe("admin test pay-in (FR-32)", () => {
     expect((await listUsersForAdmin(db, undefined, "unverified")).map((r) => r.id)).toContain(unverified.userId);
 
     const recent = await listRecentSalaryPayments(db, 2);
+    expect(first.executionId).toBeDefined();
+    expect(recent.map((r) => r.executionId)).toEqual([null, first.executionId]);
     expect(recent.map((r) => [r.user.id, r.payment.amountKobo])).toEqual([
       [u.userId, NGN("250,000")],
       [u.userId, NGN("600,000")],
     ]);
+  });
+
+  it("keeps an older split accessible across pages and counts all confirmed salary once", async () => {
+    const u = await briefUser();
+    const other = await createUser();
+    const first = await processPaymentEvent(db, salaryEvent(u.accountNumber));
+    const paidAt = new Date("2026-12-15T09:00:00Z");
+    await db.insert(salaryPayments).values(Array.from({ length: 50 }, (_, i) => ({
+      userId: u.userId,
+      salaryAccountId: u.salaryAccountId,
+      provider: "paystack" as const,
+      providerReference: `history-${u.userId}-${i}`,
+      amountKobo: NGN("1.01"),
+      payCycle: "2026-12",
+      paidAt,
+      status: i === 0 ? "reversed" as const : "confirmed" as const,
+    })));
+
+    const newest = await getAdminSalaryHistory(db, u.userId);
+    const older = await getAdminSalaryHistory(db, u.userId, 2);
+    expect(newest.rows).toHaveLength(50);
+    expect(newest.rows.every((row) => row.execution === null)).toBe(true);
+    expect(older.rows).toHaveLength(1);
+    for (const page of [newest, older]) {
+      expect(page).toMatchObject({ pages: 2, confirmedCount: 50, receivedKobo: NGN("600,049.49") });
+    }
+    const runId = older.rows[0]!.execution!.id;
+    expect(runId).toBe(first.executionId);
+    expect((await getExecution(db, runId, u.userId))?.allocations).toHaveLength(4);
+    expect(await getExecution(db, runId, other.userId)).toBeNull();
+    expect((await getAdminSalaryHistory(db, other.userId)).rows).toHaveLength(0);
   });
 
   /** The brief's user, but Paystack refused the dedicated account (an unregistered test business). */
