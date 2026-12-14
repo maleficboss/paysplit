@@ -97,8 +97,7 @@ export default async function AdminUserPage(props: PageProps<"/admin/users/[id]"
               </p>
               {target.route === "test_checkout" ? (
                 <p className="text-sm text-gray-800">
-                  Paystack would not create a dedicated account for this business, so this pay-in uses Paystack&apos;s test checkout. Paid with the
-                  test card, Paystack sends charge.success to PaySplit and the split appears below. If you closed the checkout, start the pay-in again.
+                  This test payment uses Paystack checkout. If you closed checkout without paying, cancel this request before starting another.
                 </p>
               ) : (
               <ol className="list-decimal space-y-1 pl-5 text-sm text-gray-800">
@@ -117,7 +116,13 @@ export default async function AdminUserPage(props: PageProps<"/admin/users/[id]"
                 <li>Paystack sends charge.success to PaySplit. The split appears below once it is processed.</li>
               </ol>
               )}
-              <CancelPayin key={open.payin.id} payinId={open.payin.id} />
+              <CancelPayin
+                key={open.payin.id}
+                payinId={open.payin.id}
+                amount={formatNaira(open.payin.amountKobo)}
+                recipient={name}
+                isCheckout={target.route === "test_checkout"}
+              />
               <AutoRefresh label="Waiting for the payment." />
               <PayinForm userId={id} route={target.route ?? "demo_bank"} />
             </div>
