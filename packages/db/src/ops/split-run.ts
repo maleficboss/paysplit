@@ -45,6 +45,7 @@ import {
   transfers,
   wallets,
 } from "../schema";
+import { payinRouteFor } from "./admin";
 import { audit, newIdempotencyKey, OpError, type AuditActor } from "./common";
 import { toEngineRule } from "./rules";
 
@@ -123,13 +124,17 @@ export async function runSplitInTx(
   if (profile.kycStatus !== "approved") return { ran: false, reason: "kyc_not_approved" };
 
   const [account] = await tx.select().from(salaryAccounts).where(eq(salaryAccounts.userId, userId));
-  if (!account || account.status !== "active") return { ran: false, reason: "salary_account_inactive" };
+  // An active dedicated account, or (test mode) a Paystack customer whose dedicated
+  // account Paystack refused: a test salary paid on checkout can still be split.
+  const route = payinRouteFor(profile.kycStatus, account);
+  if (!account || route === null) return { ran: false, reason: "salary_account_inactive" };
 
   const [payment] = await tx
     .select()
     .from(salaryPayments)
     .where(and(eq(salaryPayments.id, salaryPaymentId), eq(salaryPayments.userId, userId), eq(salaryPayments.status, "confirmed")));
   if (!payment) return { ran: false, reason: "payment_not_found" };
+  if (route === "test_checkout" && payment.livemode) return { ran: false, reason: "salary_account_inactive" };
 
   const [existing] = await tx.select({ id: splitExecutions.id }).from(splitExecutions).where(eq(splitExecutions.salaryPaymentId, payment.id));
   if (existing) return { ran: false, reason: "already_split", executionId: existing.id };
@@ -287,8 +292,11 @@ export async function previewRunNow(db: Db, userId: string): Promise<RunNowPrevi
   if (profile?.kycStatus !== "approved") {
     return { eligible: false, reason: "kyc_not_approved", message: RUN_BLOCKED_MESSAGE.kyc_not_approved, freeKobo };
   }
-  const [account] = await db.select({ status: salaryAccounts.status }).from(salaryAccounts).where(eq(salaryAccounts.userId, userId));
-  if (account?.status !== "active") {
+  const [account] = await db
+    .select({ status: salaryAccounts.status, providerCustomerCode: salaryAccounts.providerCustomerCode })
+    .from(salaryAccounts)
+    .where(eq(salaryAccounts.userId, userId));
+  if (payinRouteFor(profile.kycStatus, account) === null) {
     return { eligible: false, reason: "salary_account_inactive", message: RUN_BLOCKED_MESSAGE.salary_account_inactive, freeKobo };
   }
   const [payment] = await db

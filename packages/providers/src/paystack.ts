@@ -4,6 +4,10 @@
  * - Salary account (FR-07): a customer plus a dedicated virtual account.
  *   Test mode uses preferred_bank "test-bank"; pay into it from Paystack's
  *   demo bank app, which fires `charge.success` with channel `dedicated_nuban`.
+ *   Paystack only gives dedicated accounts to registered businesses that have
+ *   gone live, so a business without them gets a test-mode fallback: the admin
+ *   test pay-in opens a Paystack checkout (test card), tagged in metadata, and
+ *   its `charge.success` counts as the salary (matched by customer code).
  * - Transfers (FR-28): our idempotency key is sent as Paystack's transfer
  *   `reference`. Paystack treats a repeated reference as the same transfer, so
  *   a resend after a timeout cannot pay twice.
@@ -23,6 +27,7 @@ import type {
   ProviderTransferStatus,
   ProvisionResult,
   ResolveAccountResult,
+  TestCheckoutResult,
   TransferLookupResult,
   TransferRequestResult,
   WebhookResult,
@@ -114,6 +119,20 @@ function parseDate(value: unknown): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+/** Tags a checkout transaction as an admin test salary (see createTestCheckout). */
+export const TEST_SALARY_PURPOSE = "paysplit_test_salary";
+
+/** Paystack returns metadata as an object, or as a JSON string when it was sent as one. */
+function metadataOf(data: unknown): unknown {
+  const metadata = pick(data, "metadata");
+  if (typeof metadata !== "string") return metadata;
+  try {
+    return JSON.parse(metadata) as unknown;
+  } catch {
+    return null;
+  }
+}
+
 /** Normalises a verified Paystack event. Exported for tests. */
 export function normalizePaystackEvent(payload: unknown, rawBody: string): PaymentEvent | null {
   const event = pickString(payload, "event");
@@ -123,7 +142,12 @@ export function normalizePaystackEvent(payload: unknown, rawBody: string): Payme
   const eventId = `${event}:${objectId ?? `sha256-${createHash("sha256").update(rawBody).digest("hex").slice(0, 32)}`}`;
 
   if (event === "charge.success") {
-    if (pickString(data, "channel") !== "dedicated_nuban") {
+    const dedicated = pickString(data, "channel") === "dedicated_nuban";
+    // An admin test salary paid on Paystack's checkout: only in test mode, and only
+    // when our own initialize call tagged it (the metadata comes back in the signed body).
+    const testCheckout =
+      !dedicated && pickString(data, "domain") === "test" && pickString(metadataOf(data), "paysplit_purpose") === TEST_SALARY_PURPOSE;
+    if (!dedicated && !testCheckout) {
       return { type: "ignored", eventId, providerEventType: event, reason: "Not a payment into a dedicated salary account." };
     }
     const reference = pickString(data, "reference");
@@ -143,13 +167,15 @@ export function normalizePaystackEvent(payload: unknown, rawBody: string): Payme
       providerTransactionId: objectId,
       amountKobo,
       currency: pickString(data, "currency") ?? "NGN",
-      accountNumber:
-        pickString(data, "authorization", "receiver_bank_account_number") ?? pickString(data, "metadata", "receiver_account_number"),
+      accountNumber: dedicated
+        ? (pickString(data, "authorization", "receiver_bank_account_number") ?? pickString(data, "metadata", "receiver_account_number"))
+        : null,
       customerCode: pickString(data, "customer", "customer_code"),
       paidAt,
-      senderName: pickString(data, "authorization", "sender_name"),
-      senderBank: pickString(data, "authorization", "sender_bank"),
+      senderName: dedicated ? pickString(data, "authorization", "sender_name") : "Paystack test checkout",
+      senderBank: dedicated ? pickString(data, "authorization", "sender_bank") : pickString(data, "authorization", "bank"),
       livemode: pickString(data, "domain") === "live",
+      ...(testCheckout ? { source: "test_checkout" as const } : {}),
     };
   }
 
@@ -346,6 +372,25 @@ export function createPaystackProvider(config: PaystackConfig): PaymentProvider 
     },
 
     getTransfer,
+
+    async createTestCheckout({ email, amountKobo, reference, metadata, callbackUrl }): Promise<TestCheckoutResult> {
+      // Never on a live key: this path exists only to simulate a salary in test mode.
+      if (!config.secretKey.startsWith("sk_test_")) return { ok: false, reason: "Test checkout needs a Paystack test key (sk_test_…)." };
+      if (amountKobo <= 0n || amountKobo > BigInt(Number.MAX_SAFE_INTEGER)) return { ok: false, reason: "Amount is out of range." };
+      const result = await post("/transaction/initialize", {
+        email,
+        amount: Number(amountKobo),
+        currency: "NGN",
+        reference,
+        channels: ["card"],
+        metadata: { ...metadata, paysplit_purpose: TEST_SALARY_PURPOSE },
+        ...(callbackUrl ? { callback_url: callbackUrl } : {}),
+      });
+      if (result.kind === "network_error") return { ok: false, reason: `Paystack ${result.message}. Try again.` };
+      const checkoutUrl = pickString(result.body, "data", "authorization_url");
+      if (!ok(result) || !checkoutUrl) return { ok: false, reason: providerMessage(result.body, "Paystack could not start the checkout.") };
+      return { ok: true, checkoutUrl, reference: pickString(result.body, "data", "reference") ?? reference };
+    },
 
     handleWebhook({ rawBody, headers, now = new Date() }): WebhookResult {
       const check = verifyPaystackSignature({ rawBody, headers, webhookSecret: config.webhookSecret, secretKey: config.secretKey, now });

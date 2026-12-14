@@ -65,7 +65,13 @@ export default async function AdminUserPage(props: PageProps<"/admin/users/[id]"
           </span>
         </StatTile>
         <StatTile label="Salary Account" value={account?.accountNumber ?? <StatusPill status={account?.status ?? "none"} />}>
-          <span>{account?.accountNumber ? `${account.bankName ?? "Paystack"} · ${account.accountName ?? ""}` : "Created after identity approval"}</span>
+          <span>
+            {account?.accountNumber
+              ? `${account.bankName ?? "Paystack"} · ${account.accountName ?? ""}`
+              : target.route === "test_checkout"
+                ? "No dedicated account from Paystack; test salaries use Paystack checkout"
+                : "Created after identity approval"}
+          </span>
         </StatTile>
         <StatTile label="Expected Salary Date" value={payDayLabel(profile.expectedSalaryDay) ?? "Not set"}>
           <span>Informational only; salary arrival starts a split</span>
@@ -81,13 +87,19 @@ export default async function AdminUserPage(props: PageProps<"/admin/users/[id]"
         <div className="rounded-xl border border-gray-100 bg-white p-4 sm:p-6">
           {!target.eligible ? (
             <p role="status" className="text-gray-800">
-              Not eligible: {profile.kycStatus !== "approved" ? "the user's identity is not verified." : "the user has no active salary account."}
+              Not eligible: {profile.kycStatus !== "approved" ? "the user's identity is not verified." : "the user has no salary account yet."}
             </p>
           ) : open ? (
             <div className="flex flex-col gap-3">
               <p className="font-medium text-gray-850">
                 Waiting for Paystack to confirm <Money kobo={open.payin.amountKobo} />.
               </p>
+              {target.route === "test_checkout" ? (
+                <p className="text-sm text-gray-800">
+                  Paystack would not create a dedicated account for this business, so this pay-in uses Paystack&apos;s test checkout. Paid with the
+                  test card, Paystack sends charge.success to PaySplit and the split appears below. If you closed the checkout, start the pay-in again.
+                </p>
+              ) : (
               <ol className="list-decimal space-y-1 pl-5 text-sm text-gray-800">
                 <li>
                   Open the Paystack demo bank:{" "}
@@ -103,11 +115,12 @@ export default async function AdminUserPage(props: PageProps<"/admin/users/[id]"
                 </li>
                 <li>Paystack sends charge.success to PaySplit. The split appears below once it is processed.</li>
               </ol>
+              )}
               <AutoRefresh label="Waiting for the payment." />
-              <PayinForm userId={id} />
+              <PayinForm userId={id} route={target.route ?? "demo_bank"} />
             </div>
           ) : (
-            <PayinForm userId={id} />
+            <PayinForm userId={id} route={target.route ?? "demo_bank"} />
           )}
         </div>
       </Panel>

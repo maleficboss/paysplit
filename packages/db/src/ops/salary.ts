@@ -114,6 +114,15 @@ export async function receiveSalaryInTx(tx: Db, event: Extract<PaymentEvent, { t
       : [];
   const account = byNumber ?? byCustomer;
   if (!account) return { outcome: "ignored", reason: "No PaySplit salary account matches this payment." };
+  if (event.source === "test_checkout") {
+    // Only an admin-requested test salary counts, never a live or unrequested checkout.
+    if (event.livemode) return { outcome: "ignored", reason: "A test checkout payment cannot be live." };
+    const [waiting] = await tx
+      .select({ id: adminPayins.id })
+      .from(adminPayins)
+      .where(and(eq(adminPayins.userId, account.userId), eq(adminPayins.status, "awaiting_payment")));
+    if (!waiting) return { outcome: "ignored", reason: "No admin test pay-in is waiting for this checkout payment." };
+  }
 
   const [payment] = await tx
     .insert(salaryPayments)

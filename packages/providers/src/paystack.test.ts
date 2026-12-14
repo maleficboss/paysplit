@@ -107,6 +107,85 @@ describe("Paystack event normalisation", () => {
   it("refuses a salary amount that is not a whole number of kobo", () => {
     expect(verify({ ...charge, data: { ...charge.data, amount: 100.5 } })).toEqual({ ok: false, reason: "bad_payload" });
   });
+
+  const checkoutCharge = {
+    ...charge,
+    data: {
+      ...charge.data,
+      channel: "card",
+      reference: "paysplit-payin-1",
+      authorization: { bank: "TEST BANK", last4: "4081" },
+      metadata: { paysplit_purpose: "paysplit_test_salary", paysplit_payin_id: "1" },
+    },
+  };
+
+  it("treats a tagged test-mode checkout charge as a test salary, matched by customer code", () => {
+    const result = verify(checkoutCharge);
+    expect(result.ok && result.event).toMatchObject({
+      type: "salary.received",
+      source: "test_checkout",
+      accountNumber: null,
+      customerCode: "CUS_abc",
+      amountKobo: 60_000_000n,
+      livemode: false,
+    });
+  });
+
+  it("reads the tag when Paystack returns metadata as a JSON string", () => {
+    const result = verify({ ...checkoutCharge, data: { ...checkoutCharge.data, metadata: JSON.stringify(checkoutCharge.data.metadata) } });
+    expect(result.ok && result.event.type).toBe("salary.received");
+  });
+
+  it("never treats a live checkout charge as a test salary", () => {
+    const result = verify({ ...checkoutCharge, data: { ...checkoutCharge.data, domain: "live" } });
+    expect(result.ok && result.event.type).toBe("ignored");
+  });
+
+  it("keeps a dedicated-account payment's source unset", () => {
+    const result = verify(charge);
+    expect(result.ok && result.event.type === "salary.received" && result.event.source).toBeUndefined();
+  });
+});
+
+describe("Paystack test checkout (FR-32 fallback)", () => {
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+
+  it("initialises a card checkout tagged as a test salary", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const fake: typeof fetch = async (url, init) => {
+      calls.push({ url: String(url), body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+      return json(200, { status: true, data: { authorization_url: "https://checkout.paystack.com/abc", reference: "paysplit-payin-1" } });
+    };
+    const result = await provider(fake).createTestCheckout({
+      email: "ada@example.com",
+      amountKobo: 60_000_000n,
+      reference: "paysplit-payin-1",
+      metadata: { paysplit_payin_id: "1" },
+      callbackUrl: "https://app.example/admin/users/1",
+    });
+    expect(result).toEqual({ ok: true, checkoutUrl: "https://checkout.paystack.com/abc", reference: "paysplit-payin-1" });
+    expect(calls[0]?.url).toContain("/transaction/initialize");
+    expect(calls[0]?.body).toMatchObject({
+      email: "ada@example.com",
+      amount: 60_000_000,
+      reference: "paysplit-payin-1",
+      channels: ["card"],
+      metadata: { paysplit_payin_id: "1", paysplit_purpose: "paysplit_test_salary" },
+      callback_url: "https://app.example/admin/users/1",
+    });
+  });
+
+  it("refuses to run on a live key", async () => {
+    const live = createPaystackProvider({ secretKey: "sk_live_x", preferredBank: "test-bank", fetch: async () => json(200, {}) });
+    const result = await live.createTestCheckout({ email: "a@b.c", amountKobo: 100n, reference: "r", metadata: {} });
+    expect(result.ok).toBe(false);
+  });
+
+  it("passes Paystack's refusal on", async () => {
+    const fake: typeof fetch = async () => json(400, { status: false, message: "Duplicate Transaction Reference" });
+    const result = await provider(fake).createTestCheckout({ email: "a@b.c", amountKobo: 100n, reference: "r", metadata: {} });
+    expect(result).toEqual({ ok: false, reason: "Duplicate Transaction Reference" });
+  });
 });
 
 describe("Paystack transfers", () => {

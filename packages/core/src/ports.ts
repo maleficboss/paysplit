@@ -109,6 +109,13 @@ export type PaymentEvent =
       senderName: string | null;
       senderBank: string | null;
       livemode: boolean;
+      /**
+       * How the money arrived. Omitted for a transfer into the dedicated
+       * account; "test_checkout" for an admin test salary paid on the
+       * provider's test checkout, used when the provider will not create
+       * dedicated accounts for the business (test mode only).
+       */
+      source?: "test_checkout";
     }
   | {
       type: "transfer.succeeded" | "transfer.failed" | "transfer.reversed";
@@ -122,6 +129,8 @@ export type PaymentEvent =
   | { type: "salary_account.assign_failed"; eventId: string; customerCode: string | null; reason: string }
   /** Authentic, but not something PaySplit acts on (for example a card charge). Stored and acknowledged. */
   | { type: "ignored"; eventId: string; providerEventType: string; reason: string };
+
+export type TestCheckoutResult = { ok: true; checkoutUrl: string; reference: string } | { ok: false; reason: string };
 
 export type WebhookResult =
   | { ok: true; event: PaymentEvent; providerEventType: string; payload: unknown }
@@ -143,6 +152,18 @@ export interface PaymentProvider {
   transfer(input: { idempotencyKey: string; amountKobo: Kobo; recipientCode: string; reason: string }): Promise<TransferRequestResult>;
   /** The provider's record of a transfer, by our idempotency key. Used to reconcile before any retry. */
   getTransfer(idempotencyKey: string): Promise<TransferLookupResult>;
+  /**
+   * Test mode only (FR-32 fallback): a hosted checkout page an admin pays with
+   * a test card, for a business the provider will not give dedicated accounts.
+   * The payment comes back as `salary.received` with source "test_checkout".
+   */
+  createTestCheckout(input: {
+    email: string;
+    amountKobo: Kobo;
+    reference: string;
+    metadata: Record<string, string>;
+    callbackUrl?: string;
+  }): Promise<TestCheckoutResult>;
   /** Verifies the signature and normalises the event. Never trusts an unsigned body. */
   handleWebhook(input: { rawBody: string; headers: HeaderReader; now?: Date }): WebhookResult;
 }

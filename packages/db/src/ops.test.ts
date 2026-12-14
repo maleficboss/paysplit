@@ -32,6 +32,7 @@ import {
   confirmRunNow,
   dispatchTransfers,
   getExecution,
+  getPayinTarget,
   getUserBalances,
   listAllocationActivity,
   listRecentSalaryPayments,
@@ -96,6 +97,9 @@ function fakePayments(): FakePayments {
     async getTransfer(key) {
       fake.lookups.push(key);
       return fake.lookup(key);
+    },
+    async createTestCheckout({ reference }) {
+      return { ok: true, checkoutUrl: `https://checkout.paystack.com/${reference}`, reference };
     },
     handleWebhook() {
       throw new Error("not used");
@@ -595,6 +599,56 @@ describe("admin test pay-in (FR-32)", () => {
       [u.userId, NGN("250,000")],
       [u.userId, NGN("600,000")],
     ]);
+  });
+
+  /** The brief's user, but Paystack refused the dedicated account (an unregistered test business). */
+  async function userWithoutDedicatedAccount() {
+    const u = await briefUser();
+    await db
+      .update(salaryAccounts)
+      .set({ status: "failed", accountNumber: null, accountName: null, bankName: null, bankSlug: null, failureReason: "Dedicated NUBAN is not available for your business" })
+      .where(eq(salaryAccounts.userId, u.userId));
+    const [account] = await db.select().from(salaryAccounts).where(eq(salaryAccounts.userId, u.userId));
+    return { ...u, customerCode: account!.providerCustomerCode! };
+  }
+
+  const checkoutSalary = (customerCode: string, amount = "600,000", overrides: Partial<Extract<PaymentEvent, { type: "salary.received" }>> = {}) =>
+    salaryEvent("", amount, { accountNumber: null, customerCode, senderName: "Paystack test checkout", source: "test_checkout", ...overrides });
+
+  it("falls back to a Paystack test checkout when Paystack refused the dedicated account, and splits it the same way", async () => {
+    const u = await userWithoutDedicatedAccount();
+    const admin = await createUser();
+    await db.insert(adminUsers).values({ userId: admin.userId });
+
+    const target = await getPayinTarget(db, u.userId);
+    expect(target).toMatchObject({ route: "test_checkout", eligible: true });
+    expect((await listUsersForAdmin(db)).find((r) => r.id === u.userId)).toMatchObject({ eligible: true, payinRoute: "test_checkout" });
+
+    const payin = await createAdminPayin(db, admin.userId, { userId: u.userId, amountKobo: NGN("600,000") });
+    const outcome = await processPaymentEvent(db, checkoutSalary(u.customerCode));
+    expect(outcome.status).toBe("processed");
+    expect(outcome.executionId).toBeDefined();
+    expect(outcome.transferIds).toHaveLength(2);
+    const [linked] = await db.select().from(adminPayins).where(eq(adminPayins.id, payin.id));
+    expect(linked).toMatchObject({ status: "received", salaryPaymentId: outcome.salaryPaymentId });
+    const run = await getExecution(db, outcome.executionId!, u.userId);
+    expect(run?.execution.totalAllocatedKobo).toBe(NGN("410,000"));
+  });
+
+  it("ignores a checkout payment that no admin asked for", async () => {
+    const u = await userWithoutDedicatedAccount();
+    const outcome = await processPaymentEvent(db, checkoutSalary(u.customerCode));
+    expect(outcome.status).toBe("ignored");
+    expect(await count(db.select({ n: sql<number>`count(*)::int` }).from(salaryPayments).where(eq(salaryPayments.userId, u.userId)))).toBe(0);
+  });
+
+  it("never treats a live payment as a test checkout salary", async () => {
+    const u = await userWithoutDedicatedAccount();
+    const admin = await createUser();
+    await db.insert(adminUsers).values({ userId: admin.userId });
+    await createAdminPayin(db, admin.userId, { userId: u.userId, amountKobo: NGN("600,000") });
+    const outcome = await processPaymentEvent(db, checkoutSalary(u.customerCode, "600,000", { livemode: true }));
+    expect(outcome.status).toBe("ignored");
   });
 
   it("refuses a pay-in for an unverified user", async () => {

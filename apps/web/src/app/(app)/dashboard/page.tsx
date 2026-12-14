@@ -143,6 +143,12 @@ export default async function DashboardPage(props: PageProps<"/dashboard">) {
           {account.failureReason}
         </p>
       ) : null}
+      {account?.status === "failed" && account.providerCustomerCode ? (
+        <p className="text-sm text-gray-800">
+          Paystack only gives dedicated account numbers to registered businesses. In this test build, an admin can still send you a test
+          salary through Paystack checkout, and it splits the same way.
+        </p>
+      ) : null}
       <ActionButton path="/salary-account" busyLabel="Creating account…">
         {account ? "Retry creating my salary account" : "Create my salary account"}
       </ActionButton>

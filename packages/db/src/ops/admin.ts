@@ -7,6 +7,26 @@ import type { Db } from "../client";
 import { adminPayins, adminUsers, profiles, salaryAccounts, salaryPayments, splitExecutions, splitRules } from "../schema";
 import { audit, OpError } from "./common";
 
+/**
+ * How an admin test salary can reach a user (FR-32):
+ * - "demo_bank": transfer from Paystack's demo bank into the dedicated account;
+ * - "test_checkout": Paystack would not create a dedicated account for this
+ *   business (only registered businesses that have gone live get them), but the
+ *   Paystack customer exists, so the admin pays a test checkout for that customer.
+ * null when the user cannot receive one yet.
+ */
+export type PayinRoute = "demo_bank" | "test_checkout";
+
+export function payinRouteFor(
+  kycStatus: string,
+  account: { status: string; providerCustomerCode: string | null } | null | undefined,
+): PayinRoute | null {
+  if (kycStatus !== "approved" || !account) return null;
+  if (account.status === "active") return "demo_bank";
+  if (account.status === "failed" && account.providerCustomerCode) return "test_checkout";
+  return null;
+}
+
 export async function isAdmin(db: Db, userId: string): Promise<boolean> {
   const [row] = await db.select({ userId: adminUsers.userId }).from(adminUsers).where(eq(adminUsers.userId, userId));
   return Boolean(row);
@@ -59,6 +79,7 @@ export async function listUsersForAdmin(db: Db, search?: string, kyc?: "verified
       expectedSalaryDay: profiles.expectedSalaryDay,
       createdAt: profiles.createdAt,
       accountStatus: salaryAccounts.status,
+      customerCode: salaryAccounts.providerCustomerCode,
       accountNumber: salaryAccounts.accountNumber,
       bankName: salaryAccounts.bankName,
       /** Confirmed salary received, all time, in kobo. */
@@ -78,14 +99,17 @@ export async function listUsersForAdmin(db: Db, search?: string, kyc?: "verified
     )
     .orderBy(desc(profiles.createdAt))
     .limit(100);
-  return rows.map((r) => ({
-    ...r,
-    totalPaidKobo: BigInt(r.totalPaidKobo),
-    lastSalaryKobo: r.lastSalaryKobo === null ? null : BigInt(r.lastSalaryKobo),
-    eligible: r.kycStatus === "approved" && r.accountStatus === "active",
-    ineligibleReason:
-      r.kycStatus !== "approved" ? "Identity not verified" : r.accountStatus !== "active" ? "No active salary account" : null,
-  }));
+  return rows.map(({ customerCode, ...r }) => {
+    const route = payinRouteFor(r.kycStatus, r.accountStatus ? { status: r.accountStatus, providerCustomerCode: customerCode } : null);
+    return {
+      ...r,
+      totalPaidKobo: BigInt(r.totalPaidKobo),
+      lastSalaryKobo: r.lastSalaryKobo === null ? null : BigInt(r.lastSalaryKobo),
+      payinRoute: route,
+      eligible: route !== null,
+      ineligibleReason: r.kycStatus !== "approved" ? "Identity not verified" : route === null ? "No salary account" : null,
+    };
+  });
 }
 
 /** Everything the pay-in page shows before the admin pays (FR-32). */
@@ -101,17 +125,20 @@ export async function getPayinTarget(db: Db, userId: string) {
     .from(splitRules)
     .where(and(eq(splitRules.userId, userId), eq(splitRules.status, "active"), sql`${splitRules.deletedAt} IS NULL`))
     .orderBy(splitRules.priority, splitRules.createdAt, splitRules.id);
+  const route = payinRouteFor(row.profile.kycStatus, row.account);
   return {
     profile: row.profile,
     account: row.account,
     activeRules: rules,
-    eligible: row.profile.kycStatus === "approved" && row.account?.status === "active",
+    route,
+    eligible: route !== null,
   };
 }
 
 /**
  * Records that an admin is about to pay a test salary. Paystack cannot credit
- * a dedicated account by API, so the admin pays it from the demo bank; the
+ * a dedicated account by API, so the admin pays it from the demo bank (or, for
+ * a business without dedicated accounts, on a Paystack test checkout); the
  * charge.success webhook then links the payment to this record.
  */
 export async function createAdminPayin(db: Db, adminUserId: string, input: { userId: string; amountKobo: Kobo }) {
@@ -124,8 +151,8 @@ export async function createAdminPayin(db: Db, adminUserId: string, input: { use
       .where(eq(profiles.id, input.userId))
       .for("update", { of: profiles });
     if (!target) throw new OpError("not_found", "User not found.");
-    if (target.kycStatus !== "approved" || target.account?.status !== "active") {
-      throw new OpError("validation", "Only a verified user with an active salary account can receive a test pay-in.");
+    if (!target.account || payinRouteFor(target.kycStatus, target.account) === null) {
+      throw new OpError("validation", "Only a verified user with a salary account can receive a test pay-in.");
     }
     const now = new Date();
     await tx

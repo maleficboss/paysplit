@@ -68,6 +68,9 @@ Details: [docs/architecture.md](docs/architecture.md).
 3. **An admin:** sign up normally, then in the Supabase SQL editor run
    `insert into admin_users (user_id) select id from auth.users where email = 'you@example.com';`
 4. **A test salary:** in `/admin`, open a verified user, enter the amount and start the pay-in. Then pay that amount from Paystack's demo bank (https://demobank.paystackintegrations.com, account 1230001644, PIN 0000) into the user's account number. Paystack sends `charge.success`, and the split appears on the page.
+5. **No dedicated accounts on your Paystack business?** Paystack only creates dedicated virtual accounts for registered businesses that have completed go-live, and answers "Dedicated NUBAN is not available for your business" otherwise. The user's Paystack customer is still created, so the admin test pay-in falls back to a Paystack test checkout for that customer: start the pay-in, pay with test card 4084 0840 8408 4081 (any future expiry, CVV 408), and Paystack's `charge.success` runs the same split. The fallback only runs on a test key (`sk_test_…`), only counts a checkout PaySplit tagged in its metadata, never a live payment, and only while an admin pay-in is waiting. The demo uses this path.
+
+**Dojah sandbox:** the sandbox returns mock results and approves any selfie. The KYC page refuses a nearly black or blank photo in the browser as a courtesy; with live keys, Dojah's liveness and face match decide.
 
 ## Secrets
 
