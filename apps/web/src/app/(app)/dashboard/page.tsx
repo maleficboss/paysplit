@@ -7,8 +7,10 @@ import { StatusPill, formatDay } from "@/components/ui";
 import { getOrCreateProfile, requireVerifiedUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { greetingFor, lagosParts, TZ } from "@/lib/lagos-time";
+import { isPaystackTestMode } from "@/lib/providers";
 import { categoryLabel } from "@/lib/wallet-style";
 import { DashboardView, type DashboardData } from "./dashboard-view";
+import { SalaryAccountNotice, salaryAccountNotice } from "./salary-account-notice";
 import type { ActivityRow, OnboardingStep } from "./widgets";
 
 export const metadata: Metadata = { title: "Dashboard · PaySplit" };
@@ -121,6 +123,7 @@ export default async function DashboardPage(props: PageProps<"/dashboard">) {
     },
   ];
 
+  const accountNotice = salaryAccountNotice(profile.kycStatus, account, isPaystackTestMode());
   const notification = !kycApproved
     ? { text: "Welcome to Paysplit. Your next step is to complete onboarding and verify your identity.", href: profileDone ? "/onboarding/kyc" : "/onboarding/profile" }
     : latest
@@ -128,12 +131,16 @@ export default async function DashboardPage(props: PageProps<"/dashboard">) {
           text: `Split ${formatNaira(latest.execution.totalAllocatedKobo, { kobo: "auto" })} from your ${formatNaira(latest.payment.amountKobo, { kobo: "auto" })} salary on ${formatDay(latest.execution.startedAt)}.`,
           href: `/splits/${latest.execution.id}`,
         }
-      : account?.status === "active"
-        ? { text: "Your salary account is ready. Share its details with your employer to start splitting.", href: "/dashboard#salary-balance" }
-        : { text: "Your identity is verified. Create your salary account to receive your salary.", href: "/dashboard#salary-balance" };
+      : accountNotice
+        ? { text: accountNotice.message, href: "/dashboard#salary-balance" }
+        : account?.status === "active"
+          ? { text: "Your salary account is ready. Share its details with your employer to start splitting.", href: "/dashboard#salary-balance" }
+          : { text: "Your identity is verified. Create your salary account to receive your salary.", href: "/dashboard#salary-balance" };
 
   const accountActive = account?.status === "active" && account.accountNumber;
-  const accountSlot = accountActive ? undefined : kycApproved ? (
+  const accountSlot = accountActive ? undefined : accountNotice ? (
+    <SalaryAccountNotice notice={accountNotice} />
+  ) : kycApproved ? (
     <div className="flex flex-col gap-2">
       <p className="flex items-center gap-2 text-sm text-gray-800">
         Salary account: <StatusPill status={account?.status ?? "none"} />
@@ -141,12 +148,6 @@ export default async function DashboardPage(props: PageProps<"/dashboard">) {
       {account?.failureReason ? (
         <p role="alert" className="text-sm text-danger-700">
           {account.failureReason}
-        </p>
-      ) : null}
-      {account?.status === "failed" && account.providerCustomerCode ? (
-        <p className="text-sm text-gray-800">
-          Paystack only gives dedicated account numbers to registered businesses. In this test build, an admin can still send you a test
-          salary through Paystack checkout, and it splits the same way.
         </p>
       ) : null}
       <ActionButton path="/salary-account" busyLabel="Creating account…">

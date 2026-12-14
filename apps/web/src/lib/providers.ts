@@ -17,6 +17,10 @@ let payments: PaymentProvider | undefined;
 let verifier: VerificationProvider | undefined;
 let box: SecretBox | undefined;
 
+export function isPaystackTestMode(): boolean {
+  return process.env.PAYSTACK_SECRET_KEY?.startsWith("sk_test_") === true;
+}
+
 export function getPayments(): PaymentProvider {
   payments ??= createPaystackProvider({
     secretKey: required("PAYSTACK_SECRET_KEY"),
