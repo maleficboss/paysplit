@@ -5,7 +5,7 @@ import { useFormStatus } from "react-dom";
 import type { FormState } from "@/lib/validation";
 
 const inputClass =
-  "w-full rounded-xl border bg-white px-4 py-3 text-base text-gray-850 placeholder:text-gray-500 outline-none transition focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-1 disabled:bg-gray-50";
+  "w-full rounded-xl border bg-white px-4 py-3 text-base text-gray-850 shadow-xs placeholder:text-gray-500 outline-none transition focus-visible:border-primary-500 focus-visible:ring-2 focus-visible:ring-primary-500/40 disabled:bg-gray-50";
 
 interface FieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "id"> {
   label: string;
@@ -32,7 +32,7 @@ export function TextField({ label, name, errors, hint, className, "aria-describe
         name={name}
         aria-invalid={invalid || undefined}
         aria-describedby={describedBy}
-        className={`${inputClass} ${invalid ? "border-danger" : "border-gray-300"} ${className ?? ""}`}
+        className={`${inputClass} ${invalid ? "border-danger" : "border-gray-200"} ${className ?? ""}`}
         {...input}
       />
       {hint ? (
@@ -92,13 +92,13 @@ export function SubmitButton({
   const look =
     variant === "primary"
       ? "bg-primary-700 text-white hover:bg-primary-800"
-      : "border border-gray-300 bg-white text-gray-850 hover:bg-gray-50";
+      : "border border-gray-200 bg-white text-gray-850 hover:bg-gray-50";
   return (
     <button
       type="submit"
       disabled={pending}
       aria-disabled={pending}
-      className={`w-full rounded-full px-6 py-3 text-base font-semibold transition focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-wait disabled:opacity-70 ${look}`}
+      className={`h-12 w-full rounded-xl px-6 text-base font-medium transition focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-wait disabled:opacity-70 ${look}`}
     >
       {pending ? pendingLabel : children}
     </button>

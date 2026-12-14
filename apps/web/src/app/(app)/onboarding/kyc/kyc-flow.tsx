@@ -2,7 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
+import { CheckIcon } from "@/components/icons";
 import { StatusPill, buttonClass, inputClass } from "@/components/ui";
+import { StepHeading } from "../kyc-frame";
 import { api } from "@/lib/client-api";
 
 interface KycState {
@@ -22,52 +24,54 @@ export function KycFlow({ initial }: { initial: KycState }) {
 
   if (state.status === "approved") {
     return (
-      <div role="status" className="flex flex-col gap-3 rounded-xl border border-success/40 bg-success/5 p-5">
-        <p className="text-lg font-bold text-success-700">Identity approved</p>
-        <p className="text-gray-800">Your identity is verified. You can now activate split rules and receive your salary.</p>
+      <div role="status" className="m-auto flex max-w-sm flex-col items-center gap-3 py-6 text-center">
+        <span aria-hidden="true" className="flex size-20 items-center justify-center rounded-full bg-primary-850 text-white ring-8 ring-primary-50">
+          <CheckIcon size={40} strokeWidth={2.5} />
+        </span>
+        <p className="text-xl font-medium text-gray-850">Identity Approved</p>
+        <p className="text-sm text-gray-800">Your identity number and liveness check have been approved by the provider. You can now activate split rules and receive your salary.</p>
         {account?.status === "active" ? (
-          <p className="text-gray-800">
+          <p className="text-sm text-gray-800">
             Your salary account is ready: <strong>{account.accountNumber}</strong> at {account.bankName}.
           </p>
         ) : account ? (
-          <p className="text-gray-800">We could not create your salary account yet{account.failureReason ? `: ${account.failureReason}` : ""}. Retry from the dashboard.</p>
+          <p className="text-sm text-gray-800">We could not create your salary account yet{account.failureReason ? `: ${account.failureReason}` : ""}. Retry from the dashboard.</p>
         ) : null}
-        <button type="button" className={`${buttonClass.primary} w-fit`} onClick={() => router.push("/dashboard")}>
-          Continue to the dashboard
+        <button type="button" className={`${buttonClass.primary} mt-2 h-12 w-full`} onClick={() => router.push("/dashboard")}>
+          Continue to Setup Checklist
         </button>
       </div>
     );
   }
   if (state.status === "pending_review") {
     return (
-      <p role="status" className="rounded-xl border border-primary-200 bg-primary-50 p-4 text-primary-850">
-        Your verification is with our team for review. We will email you when it is done.
-      </p>
+      <>
+        <StepHeading title="Verification in review">We will email you when it is done.</StepHeading>
+        <p role="status" className="rounded-xl border border-primary-200 bg-primary-50 p-4 text-primary-850">
+          Your verification is with our team for review. Money movement unlocks once it is approved.
+        </p>
+      </>
     );
   }
 
   const identityDone = state.identityStatus === "passed";
   return (
-    <div className="flex flex-col gap-6">
-      <ol className="flex flex-wrap gap-2 text-sm" aria-label="Verification steps">
-        <li className="rounded-full bg-success/10 px-3 py-1 font-semibold text-success-700">1. Profile basics ✓</li>
-        <li className={`rounded-full px-3 py-1 font-semibold ${identityDone ? "bg-success/10 text-success-700" : "bg-primary-50 text-primary-800"}`} aria-current={identityDone ? undefined : "step"}>
-          2. Identity verification{identityDone ? " ✓" : ""}
-        </li>
-        <li className={`rounded-full px-3 py-1 font-semibold ${identityDone ? "bg-primary-50 text-primary-800" : "bg-gray-100 text-gray-700"}`} aria-current={identityDone ? "step" : undefined}>
-          3. Biometrics liveness
-        </li>
-      </ol>
-      <p className="flex items-center gap-2 text-sm text-gray-700">
-        Status: <StatusPill status={state.status} />
-      </p>
+    <div className="flex flex-1 flex-col gap-6">
       {!identityDone ? (
-        <IdentityStep state={state} onDone={setState} />
+        <IdentityStep
+          state={state}
+          onDone={(next) => {
+            setState(next);
+            router.refresh();
+          }}
+        />
       ) : (
         <>
-          <p className="text-sm text-gray-700">
-            {state.idType?.toUpperCase()} {state.idMasked} verified.{" "}
-            <button type="button" className="font-semibold text-primary-700 underline" onClick={() => setState({ ...state, identityStatus: "not_started" })}>
+          <StepHeading title="Biometric Liveness Verification">Ensure you are in good lighting. Look directly into the camera frame.</StepHeading>
+          <p className="-mt-4 flex flex-wrap items-center gap-2 text-sm text-gray-800">
+            <StatusPill status={state.status} />
+            {state.idType?.toUpperCase()} {state.idMasked} verified.
+            <button type="button" className="font-medium text-primary-700 underline" onClick={() => setState({ ...state, identityStatus: "not_started" })}>
               Use a different number
             </button>
           </p>
@@ -76,6 +80,7 @@ export function KycFlow({ initial }: { initial: KycState }) {
             onDone={(next, acct) => {
               setState(next);
               setAccount(acct);
+              router.refresh();
             }}
           />
         </>
@@ -103,26 +108,57 @@ function IdentityStep({ state, onDone }: { state: KycState; onDone: (s: KycState
     onDone(result.data);
   }
 
+  const label = idType === "nin" ? "NIN" : "BVN";
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+    <form onSubmit={submit} noValidate className="flex flex-1 flex-col gap-5">
+      <StepHeading title="Select Verification Region">Provide government identification credentials corresponding to your country.</StepHeading>
+      <fieldset className="-mt-2 grid gap-3 sm:grid-cols-2">
+        <legend className="sr-only">Verification region</legend>
+        <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-gray-850 p-3.5 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary-500">
+          <span className="flex flex-col">
+            <span className="text-sm font-medium text-gray-850">Nigeria Identity</span>
+            <span className="text-sm text-gray-700">BVN + NIN</span>
+          </span>
+          <input type="radio" name="region" defaultChecked className="size-5 accent-gray-850" />
+        </label>
+        <label className="flex items-center justify-between gap-3 rounded-xl border border-gray-150 p-3.5 text-gray-700">
+          <span className="flex flex-col">
+            <span className="text-sm font-medium">International ID</span>
+            <span className="text-sm">Passport / Driver&apos;s License (not available yet)</span>
+          </span>
+          <input type="radio" name="region" disabled className="size-5" />
+        </label>
+      </fieldset>
       <fieldset className="flex flex-col gap-2">
-        <legend className="mb-1 text-sm font-medium text-gray-800">Verify with</legend>
-        <div className="flex gap-3">
-          {(["nin", "bvn"] as const).map((type) => (
-            <label key={type} className={`flex flex-1 cursor-pointer items-center gap-2 rounded-xl border p-4 ${idType === type ? "border-primary-700 bg-primary-50" : "border-gray-300"}`}>
-              <input type="radio" name="idType" value={type} checked={idType === type} onChange={() => {
+        <legend className="mb-1.5 text-sm font-medium text-gray-800">
+          Select Identity Verification Method<span aria-hidden="true"> *</span>
+        </legend>
+        <div className="flex w-fit flex-wrap rounded-xl bg-gray-50 p-1">
+          {(["bvn", "nin"] as const).map((type) => (
+            <label
+              key={type}
+              className={`cursor-pointer rounded-lg px-3 py-1.5 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary-500 ${idType === type ? "bg-gray-150 font-medium text-gray-850" : "text-gray-700"}`}
+            >
+              <input
+                type="radio"
+                name="idType"
+                value={type}
+                checked={idType === type}
+                onChange={() => {
                   // A NIN and a BVN are different numbers: start fresh when the type changes.
                   setIdType(type);
                   setIdNumber("");
                   setError(null);
-                }} className="size-4 accent-primary-700" />
-              <span className="font-semibold text-gray-850">{type === "nin" ? "NIN" : "BVN"}</span>
+                }}
+                className="sr-only"
+              />
+              {type === "bvn" ? "Bank Verification Number (BVN)" : "National ID (NIN)"}
             </label>
           ))}
         </div>
       </fieldset>
       <div className="flex flex-col gap-1.5">
-        <label htmlFor={fieldId} className="text-sm font-medium text-gray-800">
+        <label htmlFor={fieldId} className="sr-only">
           {idType === "nin" ? "National Identification Number (NIN)" : "Bank Verification Number (BVN)"}
         </label>
         <input
@@ -134,10 +170,12 @@ function IdentityStep({ state, onDone }: { state: KycState; onDone: (s: KycState
           onChange={(e) => setIdNumber(e.target.value.replace(/\D/g, ""))}
           aria-invalid={error ? true : undefined}
           aria-describedby={`${fieldId}-hint${error ? ` ${fieldId}-error` : ""}`}
+          placeholder={idType === "bvn" ? "e.g. 22234918239" : "e.g. 70123456789"}
           className={inputClass}
         />
         <p id={`${fieldId}-hint`} className="text-sm text-gray-700">
-          11 digits. Sandbox test numbers: NIN 70123456789, BVN 22222222222. We only ever show the last four digits.
+          {idType === "bvn" ? "Dial *565*0# on your registered mobile number to check your BVN. " : ""}11 digits. Your number is encrypted and only the last four digits are ever shown. Sandbox test numbers: NIN 70123456789, BVN
+          22222222222.
         </p>
         {error ? (
           <p id={`${fieldId}-error`} role="alert" className="text-sm text-danger-700">
@@ -145,9 +183,11 @@ function IdentityStep({ state, onDone }: { state: KycState; onDone: (s: KycState
           </p>
         ) : null}
       </div>
-      <button type="submit" className={buttonClass.primary} disabled={busy}>
-        {busy ? "Checking…" : "Verify and continue"}
-      </button>
+      <div className="mt-auto pt-6">
+        <button type="submit" className={`${buttonClass.primary} h-12 w-full`} disabled={busy}>
+          {busy ? "Checking…" : `Verify ${label}`}
+        </button>
+      </div>
     </form>
   );
 }
@@ -215,48 +255,53 @@ function LivenessStep({ state, onDone }: { state: KycState; onDone: (s: KycState
 
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <h2 className="text-lg font-bold text-gray-850">Take a selfie</h2>
-        <ul className="mt-1 list-disc pl-5 text-sm text-gray-700">
-          <li>Face the camera in good light, with nothing covering your face.</li>
-          <li>Use a live photo, not a picture of a photo or screen.</li>
-          <li>{state.livenessAttemptsLeft} attempts left.</li>
-        </ul>
+      <div className="relative flex aspect-[16/7] min-h-60 items-center justify-center overflow-hidden rounded-2xl bg-gray-50">
+        {cameraOn ? (
+          <div className="relative aspect-square h-[85%] overflow-hidden rounded-full ring-4 ring-success">
+            {/* Live camera preview; no audio track, so no captions are needed. */}
+            <video ref={videoRef} autoPlay playsInline muted aria-label="Camera preview" className="h-full w-full -scale-x-100 object-cover" />
+          </div>
+        ) : photo ? (
+          // eslint-disable-next-line @next/next/no-img-element -- a local data URL, not an optimisable asset
+          <img src={photo} alt="Your selfie, ready to submit" className="aspect-square h-[85%] rounded-full object-cover ring-4 ring-success" />
+        ) : (
+          <div aria-hidden="true" className="flex aspect-square h-[85%] items-center justify-center rounded-full border-4 border-dashed border-gray-300 text-gray-400">
+            <svg viewBox="0 0 24 24" className="size-1/3" fill="none" stroke="currentColor" strokeWidth="1.2">
+              <circle cx="12" cy="8" r="4" />
+              <path d="M4 21a8 8 0 0 1 16 0" />
+            </svg>
+          </div>
+        )}
       </div>
-      {cameraOn ? (
-        <div className="relative overflow-hidden rounded-modal bg-black">
-          {/* Live camera preview; no audio track, so no captions are needed. */}
-          <video ref={videoRef} autoPlay playsInline muted aria-label="Camera preview" className="w-full -scale-x-100" />
-          <div aria-hidden="true" className="pointer-events-none absolute inset-[12%_25%] rounded-[50%] border-4 border-white/80" />
-        </div>
-      ) : null}
-      {photo ? (
-        // eslint-disable-next-line @next/next/no-img-element -- a local data URL, not an optimisable asset
-        <img src={photo} alt="Your selfie, ready to submit" className="w-full rounded-modal" />
-      ) : null}
+      <p className="text-center text-sm font-medium text-gray-850">Position your face inside the oval</p>
+      <ul className="list-disc pl-5 text-sm text-gray-700">
+        <li>Face the camera in good light, with nothing covering your face.</li>
+        <li>Use a live photo, not a picture of a photo or screen.</li>
+        <li>{state.livenessAttemptsLeft} attempts left.</li>
+      </ul>
       {error ? (
         <p role="alert" className="text-sm text-danger-700">
           {error}
         </p>
       ) : null}
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row">
         {!cameraOn && !photo ? (
-          <button type="button" className={buttonClass.primary} onClick={startCamera}>
+          <button type="button" className={`${buttonClass.primary} h-12 flex-1`} onClick={startCamera}>
             Start camera
           </button>
         ) : null}
         {cameraOn ? (
-          <button type="button" className={buttonClass.primary} onClick={takeShot}>
+          <button type="button" className={`${buttonClass.primary} h-12 flex-1`} onClick={takeShot}>
             Take shot
           </button>
         ) : null}
         {photo ? (
           <>
-            <button type="button" className={buttonClass.primary} onClick={submit} disabled={busy}>
-              {busy ? "Checking…" : "Submit selfie"}
-            </button>
-            <button type="button" className={buttonClass.secondary} onClick={() => setPhoto(null)} disabled={busy}>
+            <button type="button" className={`${buttonClass.secondary} h-12 flex-1`} onClick={() => setPhoto(null)} disabled={busy}>
               Retake
+            </button>
+            <button type="button" className={`${buttonClass.primary} h-12 flex-1`} onClick={submit} disabled={busy}>
+              {busy ? "Checking…" : "Submit selfie"}
             </button>
           </>
         ) : null}
