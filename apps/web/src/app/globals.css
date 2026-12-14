@@ -64,6 +64,9 @@
   /* Wallet card accents seen in the Figma wallet cards (fills and icons only). */
   --color-purple: #8e51ff;
   --color-purple-700: #6b2fd6; /* 6.2:1 on white, for small text */
+  /* Extra segment colours of the Figma allocation bar. */
+  --color-cyan: #3ee3ea;
+  --color-royal: #1c3ea8;
 
   /* Signed-in hero: near-black to deep navy, as in the Figma dashboard. */
   --color-hero: #05080c;
